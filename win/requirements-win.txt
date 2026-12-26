@@ -1,0 +1,15 @@
+# Windows 빌드 의존성 — 1.7.2 실기 검증된 exe에 들어 있던 버전으로 고정 (2026-12-17)
+mido==1.3.3
+python-rtmidi==1.5.8
+python-osc==1.10.3
+bleak==3.0.2
+winrt-runtime==4.1.0
+winrt-Windows.Devices.Bluetooth==4!10.0.28000.2957
+winrt-Windows.Devices.Bluetooth.Advertisement==4!10.0.28000.2957
+winrt-Windows.Devices.Bluetooth.GenericAttributeProfile==4!10.0.28000.2957
+winrt-Windows.Devices.Enumeration==4!10.0.28000.2957
+winrt-Windows.Devices.Radios==4!10.0.28000.2957
+winrt-Windows.Foundation==4!10.0.28000.2957
+winrt-Windows.Foundation.Collections==4!10.0.28000.2957
+winrt-Windows.Storage.Streams==4!10.0.28000.2957
+pyinstaller==6.22.3

@@ -1,0 +1,10 @@
+dist/
+build/
+*.spec
+*.exe
+*.zip
+*.app/
+__pycache__/
+*.pyc
+.DS_Store
+venv/

@@ -1,0 +1,15 @@
+# 줄바꿈: 저장소 안은 LF, 윈도우 배치 파일만 CRLF (어느 컴퓨터에서 받아도 실행되도록)
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# 바이너리
+*.ico binary
+*.icns binary
+*.png binary
+*.jpg binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.pdf binary
