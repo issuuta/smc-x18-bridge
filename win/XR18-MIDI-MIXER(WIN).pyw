@@ -46,6 +46,54 @@ else:
         os.makedirs(CFG_DIR, exist_ok=True)
     except Exception:
         CFG_DIR = os.path.expanduser("~")
+SETTINGS = os.path.join(CFG_DIR, "smc_x18_settings.json")
+
+
+# ---------------------------------------------------------------- 화면 언어 (한국어 · 영어)
+def pick_lang():
+    """고른 언어가 저장돼 있으면 그것, 아니면 윈도우 표시 언어가 한국어일 때만 한국어 (GoPause와 같은 기준)"""
+    try:
+        with open(SETTINGS, encoding="utf-8") as f:
+            v = json.load(f).get("lang")
+        if v in ("ko", "en"):
+            return v
+    except Exception:
+        pass
+    if IS_WIN:
+        try:
+            import ctypes
+            return "ko" if ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3ff == 0x12 else "en"
+        except Exception:
+            pass
+    return "ko"
+
+
+LANG = pick_lang()
+
+
+def tr(ko, en):
+    """지금 화면 언어의 글"""
+    return ko if LANG == "ko" else en
+
+
+class Both:
+    """미리 만들어 두는 글(목록·표). 보여 주는 순간의 화면 언어로 나온다"""
+    def __init__(self, ko, en):
+        self.ko, self.en = ko, en
+
+    def __str__(self):
+        return tr(self.ko, self.en)
+
+    def __format__(self, spec):
+        return format(str(self), spec)
+
+    def __add__(self, other):
+        return str(self) + str(other)
+
+    def __radd__(self, other):
+        return str(other) + str(self)
+
+
 FONT_UI = "맑은 고딕" if IS_WIN else ("Apple SD Gothic Neo" if IS_MAC else "Noto Sans CJK KR")
 FONT_MONO = "Consolas" if IS_WIN else ("Menlo" if IS_MAC else "DejaVu Sans Mono")
 ERRLOG = os.path.join(CFG_DIR, "smc_x18_error.txt")
@@ -60,7 +108,7 @@ def fatal(msg):
     try:
         r = tk.Tk()
         r.withdraw()
-        messagebox.showerror("SMC-X18 연동 오류", msg[-1500:])
+        messagebox.showerror(tr("SMC-X18 연동 오류", "SMC-X18 Bridge error"), msg[-1500:])
         r.destroy()
     except Exception:
         pass
@@ -166,16 +214,17 @@ def ensure_packages():
     r = tk.Tk()
     r.withdraw()
     ok = messagebox.askyesno(
-        "SMC-X18 연동",
-        "처음 실행에 필요한 부품(mido, python-rtmidi, python-osc)을 설치합니다.\n"
-        "인터넷 연결이 필요하며 30초~1분 정도 걸립니다.\n\n설치할까요?\n\n(확인된 원인: " + IMPORT_ERR + ")")
+        tr("SMC-X18 연동", "SMC-X18 Bridge"),
+        tr("처음 실행에 필요한 부품(mido, python-rtmidi, python-osc)을 설치합니다.\n"
+        "인터넷 연결이 필요하며 30초~1분 정도 걸립니다.\n\n설치할까요?\n\n(확인된 원인: ", "The parts needed for the first run (mido, python-rtmidi, python-osc) will be installed.\n"
+        "This needs an internet connection and takes about 30 seconds to 1 minute.\n\nInstall now?\n\n(Detected cause: ") + IMPORT_ERR + ")")
     if not ok:
         r.destroy()
         sys.exit(0)
     res = pip_install(["mido", "python-rtmidi", "python-osc"])
     r.destroy()
     if res.returncode != 0:
-        fatal("자동 설치에 실패했습니다.\n\n원인: " + IMPORT_ERR + "\nPython: " + sys.executable +
+        fatal(tr("자동 설치에 실패했습니다.\n\n원인: ", "Automatic install failed.\n\nCause: ") + IMPORT_ERR + "\nPython: " + sys.executable +
               "\n\n" + (res.stdout + res.stderr)[-900:])
     import site
     import importlib
@@ -192,7 +241,7 @@ try:
     from pythonosc.udp_client import SimpleUDPClient
     import rtmidi  # noqa: F401
 except Exception:
-    fatal("부품을 불러오지 못했습니다. 프로그램을 한 번 더 실행해 보세요.\n\n" + traceback.format_exc())
+    fatal(tr("부품을 불러오지 못했습니다. 프로그램을 한 번 더 실행해 보세요.\n\n", "Could not load the required parts. Please start the app once more.\n\n") + traceback.format_exc())
 
 X18_PORT = 10024
 NUM_CH = 16
@@ -346,32 +395,33 @@ class TeeOsc:
         self.real_ok = self.real.query("/lr/mix/on", timeout=0.6) is not None
         if not self.real_ok:
             # 적어 둔 IP에서 답이 없으면 네트워크에서 믹서를 직접 찾는다 (와이파이 ↔ 랜선 전환 시 IP가 바뀜)
-            print(f"{self.real.addr[0]} 에서 믹서 응답이 없어 네트워크에서 X18/XR18을 찾는 중...")
+            print(tr(f"{self.real.addr[0]} 에서 믹서 응답이 없어 네트워크에서 X18/XR18을 찾는 중...", f"No answer from a mixer at {self.real.addr[0]}. Searching the network for an X18/XR18..."))
             try:
                 mixers = find_x18()
             except Exception as e:
                 mixers = []
-                print(f"(믹서 찾기 실패: {e})")
+                print(tr(f"(믹서 찾기 실패: {e})", f"(Mixer search failed: {e})"))
             if mixers:
                 ip, name, model = mixers[0]
                 if len(mixers) > 1:
-                    print("믹서가 여러 대 보입니다: " + ", ".join(f"{m[0]} {m[1]}" for m in mixers) + " → 첫 번째 사용")
+                    print(tr("믹서가 여러 대 보입니다: ", "More than one mixer found: ") + ", ".join(f"{m[0]} {m[1]}" for m in mixers) + tr(" → 첫 번째 사용", " → using the first one"))
                 self.real.addr = (ip, self.real.addr[1])
                 self.real_ok = self.real.query("/lr/mix/on", timeout=0.8) is not None
                 if self.real_ok:
                     self.found_ip = ip
-                    print(f"믹서를 찾았습니다 ✔ {model} {name} — IP {ip} (IP 칸을 이 주소로 바꿨습니다)")
+                    print(tr(f"믹서를 찾았습니다 ✔ {model} {name} — IP {ip} (IP 칸을 이 주소로 바꿨습니다)", f"Mixer found ✔ {model} {name} — IP {ip} (the IP box now shows this address)"))
             else:
                 import socket as _s
                 try:
                     mine = [i for i in _s.gethostbyname_ex(_s.gethostname())[2] if not i.startswith("127.")]
                 except Exception:
                     mine = []
-                print("네트워크에서 믹서를 찾지 못했습니다. 이 PC의 주소: " + (", ".join(mine) or "없음"))
-                print("  → X-AIR Edit의 Setup > Connection 에 보이는 믹서 IP를 왼쪽 'X18 IP' 칸에 직접 넣어 보세요.")
+                print(tr("네트워크에서 믹서를 찾지 못했습니다. 이 PC의 주소: ", "No mixer found on the network. This PC's address: ") + (", ".join(mine) or tr("없음", "none")))
+                print(tr("  → X-AIR Edit의 Setup > Connection 에 보이는 믹서 IP를 왼쪽 'X18 IP' 칸에 직접 넣어 보세요.", "  → Find the mixer IP in X-AIR Edit under Setup > Connection and type it into the 'X18 IP' box on the left."))
                 if any(i.startswith("169.254.") for i in mine):
-                    print("  → 이 PC 주소가 169.254.x.x 입니다: 랜선에 주소를 나눠 주는 장치(공유기)가 없다는 뜻입니다. "
-                          "믹서와 PC를 랜선으로 직접 연결했다면 X-AIR Edit > Setup > LAN 에서 LAN Mode를 'DHCP Server'로 바꾸세요.")
+                    print(tr("  → 이 PC 주소가 169.254.x.x 입니다: 랜선에 주소를 나눠 주는 장치(공유기)가 없다는 뜻입니다. "
+                          "믹서와 PC를 랜선으로 직접 연결했다면 X-AIR Edit > Setup > LAN 에서 LAN Mode를 'DHCP Server'로 바꾸세요.", "  → This PC's address is 169.254.x.x, which means nothing on the cable is handing out addresses (no router). "
+                          "If the mixer is wired directly to the PC, set LAN Mode to 'DHCP Server' in X-AIR Edit > Setup > LAN."))
         return self.real_ok
 
     def set_fake(self, port):
@@ -489,7 +539,7 @@ class QLabLink:
             self.sock.sendto(b.build().dgram, self.addr)
         except Exception as e:
             if self.alive:
-                print(f"(QLab 전송 실패: {e})")
+                print(tr(f"(QLab 전송 실패: {e})", f"(Sending to QLab failed: {e})"))
 
     def _poll(self):
         import time as _t
@@ -698,8 +748,9 @@ def _win_keep_off_show(h):
         if not mons:
             if not _show_warned[0]:
                 _show_warned[0] = True
-                print("⚠ 슬라이드 쇼와 같은 화면에 조작 창이 뜰 수 있습니다 (모니터가 1대). "
-                      "공연 때는 송출용 모니터를 따로 연결하세요.")
+                print(tr("⚠ 슬라이드 쇼와 같은 화면에 조작 창이 뜰 수 있습니다 (모니터가 1대). "
+                      "공연 때는 송출용 모니터를 따로 연결하세요.", "⚠ With only one monitor, control windows may appear on the same screen as your slide show. "
+                      "For a show, connect a separate monitor for the audience."))
             return False
         mons.sort(key=lambda m: not m[3])                    # 주 모니터(노트북 화면) 우선
         _hm, _mr, (wl, wt, wr, wb), _p = mons[0]
@@ -712,7 +763,7 @@ def _win_keep_off_show(h):
         u.SetWindowPos(h, 0, x, y, w, hh, 0x0004 | 0x0010)   # NOZORDER | NOACTIVATE
         if zoomed:
             u.ShowWindow(h, 3)                               # SW_MAXIMIZE
-        print(f"(송출 화면에 있던 '{_title(h)[:30]}' 창을 노트북 화면으로 옮겼습니다)")
+        print(tr(f"(송출 화면에 있던 '{_title(h)[:30]}' 창을 노트북 화면으로 옮겼습니다)", f"(Moved the '{_title(h)[:30]}' window from the audience screen to the laptop screen)"))
         return True
     except Exception:
         return True
@@ -897,8 +948,8 @@ def send_arrow_key(right):
 _last_other_app = None      # 이 앱 말고 마지막으로 맨 앞에 있던 프로그램 (맥)
 _last_browser = None        # 마지막으로 맨 앞에 있던 브라우저 (맥)
 KEY_TARGET = "auto"         # ◀ ▶ 방향키를 받을 곳: auto · ppt · keynote · canva · web
-KEY_TARGET_NAMES = {"auto": "맨 앞 프로그램", "ppt": "PowerPoint", "keynote": "Keynote",
-                    "canva": "Canva", "web": "브라우저"}
+KEY_TARGET_NAMES = {"auto": Both("맨 앞 프로그램", "Front app"), "ppt": "PowerPoint", "keynote": "Keynote",
+                    "canva": "Canva", "web": Both("브라우저", "Browser")}
 MAC_BROWSERS = ("com.google.chrome", "com.apple.safari", "com.microsoft.edgemac", "com.naver.whale",
                 "org.mozilla.firefox", "company.thebrowser.browser", "com.brave.browser",
                 "com.operasoftware.opera", "com.vivaldi.vivaldi")
@@ -997,7 +1048,7 @@ def mac_key_target():
             if KEY_TARGET != "auto":
                 if mac_raise_presenter(a.processIdentifier()):
                     time.sleep(0.15)
-                    return str(a.localizedName()) + " 발표자 도구"
+                    return str(a.localizedName()) + tr(" 발표자 도구", " presenter view")
         return str(a.localizedName())
     except Exception:
         return None
@@ -1046,7 +1097,7 @@ class SysVolume:
             try:
                 self._apply(d)
             except Exception as e:
-                print(f"컴퓨터 볼륨 조절 실패: {e}")
+                print(tr(f"컴퓨터 볼륨 조절 실패: {e}", f"Could not change the computer volume: {e}"))
             if on_done:
                 on_done(self.level)
 
@@ -1055,7 +1106,7 @@ class SysVolume:
         r = subprocess.run(["/usr/bin/osascript", "-e", script],
                            capture_output=True, text=True, timeout=5)
         if r.returncode != 0:
-            raise RuntimeError((r.stderr or "").strip() or "osascript 오류")
+            raise RuntimeError((r.stderr or "").strip() or tr("osascript 오류", "osascript error"))
         out = (r.stdout or "").strip()
         return int(float(out)) if out else None
 
@@ -1124,15 +1175,16 @@ class Bridge:
         """믹서의 현재 뮤트·솔로·게인 상태를 읽어 옴"""
         if not hasattr(self.osc, "query"):
             return
-        print("믹서 현재 상태 읽는 중...")
+        print(tr("믹서 현재 상태 읽는 중...", "Reading the current state of the mixer..."))
         if hasattr(self.osc, "probe"):
             if self.osc.probe():
-                print("실제 X18 응답 확인 ✔")
+                print(tr("실제 X18 응답 확인 ✔", "Mixer is answering ✔"))
             elif self.osc.fake:
-                print("실제 X18 응답 없음 → 가상 X18만으로 동작합니다")
+                print(tr("실제 X18 응답 없음 → 가상 X18만으로 동작합니다", "No answer from a real mixer → running with the virtual X18 only"))
             else:
-                print("⚠ 실제 X18 응답 없음 — 랜선·Wi-Fi 연결을 확인하세요. "
-                      "(믹서 없이 테스트하려면 '가상 X18 화면 보기'를 체크하세요)")
+                print(tr("⚠ 실제 X18 응답 없음 — 랜선·Wi-Fi 연결을 확인하세요. "
+                      "(믹서 없이 테스트하려면 '가상 X18 화면 보기'를 체크하세요)", "⚠ No answer from the mixer — check the cable or Wi-Fi connection. "
+                      "(To try the app without a mixer, turn on 'Fader view')"))
                 return
         got = 0
         for c in range(1, NUM_CH + 1):
@@ -1186,9 +1238,9 @@ class Bridge:
             self.aux_fx_saved = self.aux_fx
         self.arm_takeover()
         if got:
-            print(f"믹서 상태 동기화 완료 ({got}/16 채널)")
+            print(tr(f"믹서 상태 동기화 완료 ({got}/16 채널)", f"Mixer state synced: complete ({got}/16 channels)"))
         else:
-            print("⚠ 믹서 응답 없음 — IP와 Wi-Fi 연결을 확인하세요.")
+            print(tr("⚠ 믹서 응답 없음 — IP와 Wi-Fi 연결을 확인하세요.", "⚠ No answer from the mixer — check the IP and the Wi-Fi connection."))
 
     def ch(self, strip):
         """스트립(0~4) -> 채널 번호(1~16). 고정 스트립(5~7)이거나 해당 없으면 None."""
@@ -1289,22 +1341,22 @@ class Bridge:
             if abs(val - t) <= self.TAKE_TOL or crossed:
                 self.picked[strip] = True
                 self.waiting.discard(strip)
-                self.last_line = f"  {self.strip_name(strip)} 연결됨"
-                print(f"✔ {self.strip_name(strip)} 페이더 위치 맞음 — 이제 따라갑니다")
+                self.last_line = tr(f"  {self.strip_name(strip)} 연결됨", f"  {self.strip_name(strip)} connected")
+                print(tr(f"✔ {self.strip_name(strip)} 페이더 위치 맞음 — 이제 따라갑니다", f"✔ {self.strip_name(strip)} fader matched — it now follows your hand"))
                 return      # 연결되는 순간엔 실제 값을 그대로 유지 (튐 없음), 다음 움직임부터 따라감
             else:
-                way = "올려" if val < t else "내려"
-                self.last_line = f"  {self.strip_name(strip)}: 페이더를 {way} 실제 위치({fader_db(t)} dB)에 맞추세요"
+                way = tr("올려", "up") if val < t else tr("내려", "down")
+                self.last_line = tr(f"  {self.strip_name(strip)}: 페이더를 {way} 실제 위치({fader_db(t)} dB)에 맞추세요", f"  {self.strip_name(strip)}: move the fader {way} to the actual level ({fader_db(t)} dB)")
                 if strip not in self.waiting:
                     self.waiting.add(strip)
-                    print(f"⏸ {self.strip_name(strip)} 튐 방지 대기 — 페이더를 {way} 실제 위치에 맞추면 따라갑니다")
+                    print(tr(f"⏸ {self.strip_name(strip)} 튐 방지 대기 — 페이더를 {way} 실제 위치에 맞추면 따라갑니다", f"⏸ {self.strip_name(strip)} on hold to prevent a jump — move the fader {way} to the actual level to pick it up"))
                 return
         if self.fine and prev is not None and t is not None:
             # 정밀 모드: 움직인 거리의 1/4만 반영 (상대 조정)
             val = round(min(1.0, max(0.0, t + (val - prev) * FINE_RATIO)), 4)
         self.set_target(strip, val)
         if self.fine:
-            self.last_line = f"  [정밀] {self.strip_name(strip)} {fader_db(val)} dB"
+            self.last_line = tr(f"  [정밀] {self.strip_name(strip)} {fader_db(val)} dB", f"  [Fine] {self.strip_name(strip)} {fader_db(val)} dB")
         self.send_fader_feedback([strip], force=False)   # DAW처럼 "반영됨"을 돌려보냄 (LED 일치 표시)
 
     def led(self, note, on):
@@ -1317,11 +1369,11 @@ class Bridge:
     def toggle_fine(self):
         self.fine = not self.fine
         if self.fine:
-            print(f"🎚 정밀 모드 켜짐 — 페이더 움직임의 1/{int(1 / FINE_RATIO)}만 반영합니다")
+            print(tr(f"🎚 정밀 모드 켜짐 — 페이더 움직임의 1/{int(1 / FINE_RATIO)}만 반영합니다", f"🎚 Fine mode turned on — faders move at 1/{int(1 / FINE_RATIO)} of the distance"))
         else:
             # 정밀 모드 동안 물리 위치와 실제 값이 벌어졌으므로 튐 방지를 다시 걸어 줌
             self.arm_takeover()
-            print("🎚 정밀 모드 꺼짐 — 위치가 다른 페이더는 튐 방지 후 다시 연결됩니다")
+            print(tr("🎚 정밀 모드 꺼짐 — 위치가 다른 페이더는 튐 방지 후 다시 연결됩니다", "🎚 Fine mode off — faders that no longer match will wait until you meet the actual level"))
 
     UNITY = 0.75   # 페이더 0 dB 위치
 
@@ -1332,14 +1384,14 @@ class Bridge:
         p = self.phys[strip]
         self.picked[strip] = p is not None and abs(p - self.UNITY) <= self.TAKE_TOL
         self.waiting.discard(strip)
-        print(f"↺ {self.strip_name(strip)} 볼륨 0 dB로 설정 — 물리 페이더와 분리됨 (0 dB 위치까지 움직이면 다시 따라감)")
+        print(tr(f"↺ {self.strip_name(strip)} 볼륨 0 dB로 설정 — 물리 페이더와 분리됨 (0 dB 위치까지 움직이면 다시 따라감)", f"↺ {self.strip_name(strip)} level set to 0 dB — released from the physical fader (move it through 0 dB to pick it up again)"))
         self.send_fader_feedback([strip])
 
     def set_bank(self, b):
         self.bank = max(0, min(len(self.BANKS) - 1, b))
         first, last = self.BANKS[self.bank]
         chs = f"CH{first}~{last}" if first != last else f"CH{first}"
-        print(f"[뱅크 {self.bank + 1}] 1~5번 = {chs} · 6번 = AUX · 7번 = FX1 · 8번 = Main LR")
+        print(tr(f"[뱅크 {self.bank + 1}] 1~5번 = {chs} · 6번 = AUX · 7번 = FX1 · 8번 = Main LR", f"[Bank {self.bank + 1}] 1-5 = {chs} · 6 = AUX · 7 = FX1 · 8 = Main LR"))
         self.arm_takeover(range(self.CH_STRIPS))
         self.refresh_leds()
 
@@ -1386,8 +1438,8 @@ class Bridge:
                     self.fx_level[c - 1] = 0.0
                     self.osc.send_message(f"/ch/{c:02d}/mix/{FX_BUS}/level", 0.0)
                 self.send("/rtn/1/mix/on", 0)
-                names = ", ".join(f"CH{c}" for c in self.fx_snapshot) or "없음"
-                print(f"FX1(리버브) 전체 꺼짐 — 꺼진 채널: {names}")
+                names = ", ".join(f"CH{c}" for c in self.fx_snapshot) or tr("없음", "none")
+                print(tr(f"FX1(리버브) 전체 꺼짐 — 꺼진 채널: {names}", f"FX1 (reverb) off for everything — channels switched off: {names}"))
             else:
                 # 전체 켜기: 기억해 둔 채널만 원래 양으로 다시 켬
                 self.send("/rtn/1/mix/on", 1)
@@ -1395,13 +1447,13 @@ class Bridge:
                     lv = self.fx_saved[c - 1] or FX_DEFAULT
                     self.fx_level[c - 1] = lv
                     self.osc.send_message(f"/ch/{c:02d}/mix/{FX_BUS}/level", round(lv, 4))
-                names = ", ".join(f"CH{c}" for c in getattr(self, "fx_snapshot", [])) or "없음"
-                print(f"FX1(리버브) 전체 켜짐 — 다시 켠 채널: {names}")
+                names = ", ".join(f"CH{c}" for c in getattr(self, "fx_snapshot", [])) or tr("없음", "none")
+                print(tr(f"FX1(리버브) 전체 켜짐 — 다시 켠 채널: {names}", f"FX1 (reverb) back on — channels switched on again: {names}"))
                 self.fx_snapshot = []
             self.refresh_leds()
             return
         if n == 6:
-            print("7번(FX1 리턴)의 R은 기능이 없습니다 — 리버브 전체는 8번 R, FX1 뮤트는 7번 M")
+            print(tr("7번(FX1 리턴)의 R은 기능이 없습니다 — 리버브 전체는 8번 R, FX1 뮤트는 7번 M", "R on strip 7 (FX1 return) does nothing — use R on strip 8 for all reverb, M on strip 7 to mute FX1"))
             self.refresh_leds()
             return
         if n == 5:
@@ -1420,8 +1472,8 @@ class Bridge:
                 self.fx_rtn_on = True
                 self.fx_snapshot = []
                 self.send("/rtn/1/mix/on", 1)
-                print("FX1(리버브) 전체도 함께 켰습니다")
-            print(f"AUX FX1(리버브) 보내기 {'켜짐' if new > 0 else '꺼짐'}")
+                print(tr("FX1(리버브) 전체도 함께 켰습니다", "The FX1 (reverb) return was switched on too"))
+            print(tr(f"AUX FX1(리버브) 보내기 {'켜짐' if new > 0 else '꺼짐'}", f"AUX FX1 (reverb) send {'turned on' if new > 0 else 'off'}"))
             self.refresh_leds()
             return
         c = self.ch(n)
@@ -1443,8 +1495,8 @@ class Bridge:
             self.fx_rtn_on = True
             self.fx_snapshot = []
             self.send("/rtn/1/mix/on", 1)
-            print("FX1(리버브) 전체도 함께 켰습니다")
-        print(f"CH{c} FX1(리버브) 보내기 {'켜짐' if new > 0 else '꺼짐'}")
+            print(tr("FX1(리버브) 전체도 함께 켰습니다", "The FX1 (reverb) return was switched on too"))
+        print(tr(f"CH{c} FX1(리버브) 보내기 {'켜짐' if new > 0 else '꺼짐'}", f"CH{c} FX1 (reverb) send {'turned on' if new > 0 else 'off'}"))
         self.refresh_leds()
 
     MIXER_NOTES = set(range(0, 32)) | {46, 47, 48, 49}
@@ -1477,13 +1529,13 @@ class Bridge:
                     if v is not None:
                         self.aux_trim = float(v)
                 if self.aux_trim is None:
-                    print("AUX(MR) 현재 게인을 읽지 못해 건너뜁니다 (믹서 연결 확인)")
+                    print(tr("AUX(MR) 현재 게인을 읽지 못해 건너뜁니다 (믹서 연결 확인)", "Skipped: could not read the current AUX gain (check the mixer connection)"))
                     return
                 g = round(min(1.0, max(0.0, self.aux_trim + step * GAIN_STEP)), 4)
                 self.aux_trim = g
                 self.osc.send_message("/headamp/17/gain", g)
                 self.osc.send_message("/headamp/18/gain", g)      # 스테레오 오른쪽도 같이
-                self.last_line = f"  -> AUX(MR) 게인 {gain_db(g):+.1f} dB"
+                self.last_line = tr(f"  -> AUX(MR) 게인 {gain_db(g):+.1f} dB", f"  -> AUX gain {gain_db(g):+.1f} dB")
             elif s in (6, 7):
                 # FX1(Effect) · Main LR: 입력 게인이 없어 볼륨(페이더)을 한 칸 0.5 dB씩 조절
                 cur = self.target(s)
@@ -1506,12 +1558,12 @@ class Bridge:
                     if v is not None:
                         self.gain[c - 1] = float(v)
                 if self.gain[c - 1] is None:
-                    print(f"CH{c} 현재 게인을 읽지 못해 건너뜁니다 (믹서 연결 확인)")
+                    print(tr(f"CH{c} 현재 게인을 읽지 못해 건너뜁니다 (믹서 연결 확인)", f"Skipped: could not read the current CH{c} gain (check the mixer connection)"))
                     return
                 g = min(1.0, max(0.0, self.gain[c - 1] + step * GAIN_STEP))
                 self.gain[c - 1] = g
                 self.osc.send_message(f"/headamp/{c:02d}/gain", round(g, 4))
-                self.last_line = f"  -> CH{c} 게인 {gain_db(g):+.1f} dB"
+                self.last_line = tr(f"  -> CH{c} 게인 {gain_db(g):+.1f} dB", f"  -> CH{c} gain {gain_db(g):+.1f} dB")
 
         elif msg.type in ("note_on", "note_off") and 24 <= msg.note <= 30 and \
                 (msg.type == "note_off" or msg.velocity == 0):
@@ -1549,7 +1601,7 @@ class Bridge:
             elif n in NOTE_SOLO:
                 s = n - 8
                 if s == 7:
-                    print("Main LR은 솔로 기능이 없습니다")
+                    print(tr("Main LR은 솔로 기능이 없습니다", "Main LR has no solo"))
                     return
                 if s in (5, 6):
                     attr = "aux_solo" if s == 5 else "fxr_solo"
@@ -1580,7 +1632,7 @@ class Bridge:
             elif n in (NOTE_BANK_RIGHT, NOTE_CH_RIGHT):
                 self.set_bank(self.bank + 1)
             else:
-                print(f"[버튼 확인] 방금 누른 키의 번호: {n} (아직 기능 없음)")
+                print(tr(f"[버튼 확인] 방금 누른 키의 번호: {n} (아직 기능 없음)", f"[Button check] Number of the key you just pressed: {n} (no function yet)"))
 
     _key_warned = False
 
@@ -1590,21 +1642,22 @@ class Bridge:
         try:
             ok = send_arrow_key(right)
         except Exception as e:
-            print(f"방향키 보내기 실패: {e}")
+            print(tr(f"방향키 보내기 실패: {e}", f"Sending the arrow key failed: {e}"))
             return
         if ok == "":
-            self.last_line = f"  {KEY_TARGET_NAMES.get(KEY_TARGET, KEY_TARGET)}: 실행 중인 창을 찾지 못했습니다"
+            self.last_line = tr(f"  {KEY_TARGET_NAMES.get(KEY_TARGET, KEY_TARGET)}: 실행 중인 창을 찾지 못했습니다", f"  {KEY_TARGET_NAMES.get(KEY_TARGET, KEY_TARGET)}: no open window found")
             return
         if ok == "!":
-            self.last_line = f"  ⚠ {KEY_TARGET_NAMES.get(KEY_TARGET, KEY_TARGET)} 창으로 전환이 막혀 키를 보내지 않았습니다 (한 번 더 누르세요)"
+            self.last_line = tr(f"  ⚠ {KEY_TARGET_NAMES.get(KEY_TARGET, KEY_TARGET)} 창으로 전환이 막혀 키를 보내지 않았습니다 (한 번 더 누르세요)", f"  ⚠ Could not switch to {KEY_TARGET_NAMES.get(KEY_TARGET, KEY_TARGET)}, so no key was sent (press once more)")
             print(self.last_line.strip())
             return
         if ok:
-            self.last_line = f"  키보드 {name}" + (f"  →  {ok}" if isinstance(ok, str) else "")
+            self.last_line = tr(f"  키보드 {name}", f"  Keyboard {name}") + (f"  →  {ok}" if isinstance(ok, str) else "")
         elif not Bridge._key_warned:
             Bridge._key_warned = True
-            print("방향키를 보내려면 맥에서 한 번 허용이 필요합니다: 시스템 설정 > 개인정보 보호 및 보안 > "
-                  "손쉬운 사용에서 'SMC-X18'을 켠 뒤 앱을 다시 실행하세요. (다른 프로그램에 키 입력을 보내는 앱은 모두 필요)")
+            print(tr("방향키를 보내려면 맥에서 한 번 허용이 필요합니다: 시스템 설정 > 개인정보 보호 및 보안 > "
+                  "손쉬운 사용에서 'SMC-X18'을 켠 뒤 앱을 다시 실행하세요. (다른 프로그램에 키 입력을 보내는 앱은 모두 필요)", "To send arrow keys, macOS needs your permission once: System Settings > Privacy & Security > "
+                  "Accessibility, turn on 'SMC-X18', then reopen the app. (Every app that sends keys to other apps needs this)"))
 
     _sysvol = None
     vol_show = None
@@ -1613,20 +1666,20 @@ class Bridge:
         """▲ ▼ 버튼 → 이 컴퓨터의 볼륨"""
         if Bridge._sysvol is None:
             Bridge._sysvol = SysVolume()
-        name = "맥" if IS_MAC else "PC"
+        name = tr("맥", "Mac") if IS_MAC else "PC"
         arrow = "▲" if direction > 0 else "▼"
 
         def done(level):
             self.vol_show = level          # 화면 표시용 (App이 읽어 감)
-            self.last_line = (f"  {name} 볼륨 {arrow} {level}%" if level is not None
-                              else f"  {name} 볼륨 {arrow}")
+            self.last_line = (tr(f"  {name} 볼륨 {arrow} {level}%", f"  {name} volume {arrow} {level}%") if level is not None
+                              else tr(f"  {name} 볼륨 {arrow}", f"  {name} volume {arrow}"))
         Bridge._sysvol.nudge(direction, done)
 
     def qlab_button(self, n):
         """재생 버튼 줄 → 큐 프로그램 조작: ▶ GO / ■ 일시정지·다시 재생 / ● 전체 정지 / ◀◀ ▶▶ 큐 선택"""
         q = self.qlab
         if q is None:
-            print(f"[버튼 확인] 재생 줄 버튼 (번호 {n}) — 큐 프로그램 연동이 꺼져 있습니다 ('큐 프로그램 연동' 켜기)")
+            print(tr(f"[버튼 확인] 재생 줄 버튼 (번호 {n}) — 큐 프로그램 연동이 꺼져 있습니다 ('큐 프로그램 연동' 켜기)", f"[Button check] Transport button (number {n}) — the cue app link is off (turn on 'Cue app link')"))
             return
         name = q.button(n)
         self.want_front = "qlab"
@@ -1639,7 +1692,7 @@ class Bridge:
     def on_qlab_playing(self, playing):
         """MultiPlay가 재생 여부를 알려 줄 때 (Remote Outgoing을 켠 경우)"""
         self.led(NOTE_QL_PAUSE, bool(self.qlab and self.qlab.led_on))
-        self.last_line = "  큐 프로그램: 재생 중" if playing else "  큐 프로그램: 정지"
+        self.last_line = tr("  큐 프로그램: 재생 중", "  Cue app: playing") if playing else tr("  큐 프로그램: 정지", "  Cue app: stopped")
 
 
 MULTIPLAY_PORT = 8000      # MultiPlay > Production Properties > Network > Control > OSC Control 에 넣을 포트
@@ -1652,9 +1705,9 @@ class MultiPlayLink:
     Preferences > OSC Control > Remote (Outgoing)을 이 PC의 (포트+1)로 켜 두면 재생 여부를 받아 표시한다."""
     NAME = "MultiPlay"
     FRONT_KEYS = ("MULTIPLAY",)
-    MAP = {NOTE_QL_PLAY: ("/go", "▶ GO"), NOTE_QL_STOPALL: ("/stopall", "● 전체 정지"),
-           NOTE_QL_PREV: ("/select/prev", "◀◀ 이전 큐 선택"), NOTE_QL_NEXT: ("/select/next", "▶▶ 다음 큐 선택"),
-           NOTE_QL_PAUSE: ("/cue/active/pausetoggle", "■ 일시정지/다시 재생")}
+    MAP = {NOTE_QL_PLAY: ("/go", "▶ GO"), NOTE_QL_STOPALL: ("/stopall", Both("● 전체 정지", "● Stop all")),
+           NOTE_QL_PREV: ("/select/prev", Both("◀◀ 이전 큐 선택", "◀◀ Previous cue")), NOTE_QL_NEXT: ("/select/next", Both("▶▶ 다음 큐 선택", "▶▶ Next cue")),
+           NOTE_QL_PAUSE: ("/cue/active/pausetoggle", Both("■ 일시정지/다시 재생", "■ Pause/resume"))}
 
     def __init__(self, host="127.0.0.1", port=MULTIPLAY_PORT, passcode="", on_playing=None):
         import socket
@@ -1695,7 +1748,7 @@ class MultiPlayLink:
             self.sent += 1
         except Exception as e:
             if self.alive:
-                print(f"(MultiPlay 전송 실패: {e})")
+                print(tr(f"(MultiPlay 전송 실패: {e})", f"(Sending to MultiPlay failed: {e})"))
 
     def button(self, n):
         address, name = self.MAP[n]
@@ -1746,9 +1799,9 @@ class WinQlabLink:
     GoPause 창(제목 'GoPause <버전>', 옛 버전은 'WinQLab')을 맨 앞으로 가져온 뒤 키를 보낸다: ▶ Space=GO, ● Esc=전체 정지, ◀◀▶▶ ↑↓=큐 선택, ■ P=일시정지"""
     NAME = "GoPause"
     FRONT_KEYS = ("GOPAUSE", "WINQLAB")       # 새 이름 우선, 옛 WinQLab 창도 찾음
-    MAP = {NOTE_QL_PLAY: (0x20, False, "▶ GO"), NOTE_QL_STOPALL: (0x1B, False, "● 전체 정지"),
-           NOTE_QL_PREV: (0x26, True, "◀◀ 이전 큐 선택"), NOTE_QL_NEXT: (0x28, True, "▶▶ 다음 큐 선택"),
-           NOTE_QL_PAUSE: (0x50, False, "■ 일시정지/다시 재생")}
+    MAP = {NOTE_QL_PLAY: (0x20, False, "▶ GO"), NOTE_QL_STOPALL: (0x1B, False, Both("● 전체 정지", "● Stop all")),
+           NOTE_QL_PREV: (0x26, True, Both("◀◀ 이전 큐 선택", "◀◀ Previous cue")), NOTE_QL_NEXT: (0x28, True, Both("▶▶ 다음 큐 선택", "▶▶ Next cue")),
+           NOTE_QL_PAUSE: (0x50, False, Both("■ 일시정지/다시 재생", "■ Pause/resume"))}
 
     def __init__(self, on_playing=None, **_kw):
         self.on_playing = on_playing
@@ -1771,16 +1824,17 @@ class WinQlabLink:
     def button(self, n):
         import time as _t
         vk, ext, name = self.MAP[n]
+        name = str(name)
         if not IS_WIN:
-            return name + " (윈도우에서만 동작)"
+            return name + tr(" (윈도우에서만 동작)", " (Windows only)")
         h, _title_ = win_find(self.FRONT_KEYS)
         if not h:
-            return name + " — GoPause 창을 찾지 못했습니다 (GoPause를 먼저 실행하세요)"
+            return name + tr(" — GoPause 창을 찾지 못했습니다 (GoPause를 먼저 실행하세요)", " — GoPause window not found (open GoPause first)")
         win_keep_off_show(h)                   # 송출 화면에 있으면 노트북 화면으로
         if not win_force_front(h) or not win_send_key(h, vk, ext):
             # 창 전환이 막혔을 때 키를 보내면 슬라이드 쇼 등 엉뚱한 곳으로 들어가므로 보내지 않음
-            print(f"⚠ GoPause 창으로 전환이 막혀 {name}을(를) 보내지 않았습니다 — 한 번 더 누르세요")
-            return name + " ⚠ 전환 실패, 보내지 않음"
+            print(tr(f"⚠ GoPause 창으로 전환이 막혀 {name}을(를) 보내지 않았습니다 — 한 번 더 누르세요", f"⚠ Could not switch to GoPause, so {name} was not sent — press once more"))
+            return name + tr(" ⚠ 전환 실패, 보내지 않음", " ⚠ could not switch, not sent")
         if n == NOTE_QL_PAUSE:
             self.paused = not self.paused
         elif n in (NOTE_QL_PLAY, NOTE_QL_STOPALL):
@@ -1797,19 +1851,26 @@ CUE_APPS = {"multiplay": "MultiPlay", "winqlab": "GoPause"}   # 설정 키는 �
 # ---------------------------------------------------------------- 블루투스(BLE-MIDI)
 BLE_MIDI_SERVICE = "03b80e5a-ede8-4b33-a751-6ce34ec4c700"
 BLE_MIDI_CHAR = "7772e5db-3868-4112-a1a9-f2669d106bf3"
-BT_LABEL = "블루투스 (SMC-Mixer 무선 연결)"
+BT_LABEL = Both("블루투스 (SMC-Mixer 무선 연결)", "Bluetooth (wireless)")
 BATTERY_CHAR = "00002a19-0000-1000-8000-00805f9b34fb"   # 표준 배터리 잔량 (Battery Service)
 if IS_MAC:
-    BT_HELP = (" ① SMC-Mixer 전원과 BT 표시등(깜박임) 확인\n"
+    BT_HELP = (Both(" ① SMC-Mixer 전원과 BT 표시등(깜박임) 확인\n"
                " ② '오디오 MIDI 설정 > MIDI 스튜디오 > Bluetooth'에서 SMC-Mixer가 연결돼 있으면 '연결 해제'\n"
                "    (또는 거기서 연결한 뒤, 컨트롤러 목록에서 블루투스 대신 'SMC-Mixer' 포트를 선택해도 됩니다)\n"
                " ③ 시스템 설정 > 개인정보 보호 및 보안 > Bluetooth에서 이 앱(또는 터미널) 허용\n"
-               " ④ 휴대폰 등 다른 기기의 연결 해제 후, SMC-Mixer 전원을 껐다 켜고 다시 시도")
+               " ④ 휴대폰 등 다른 기기의 연결 해제 후, SMC-Mixer 전원을 껐다 켜고 다시 시도", " ① Check that the SMC-Mixer is on and its BT light is blinking\n"
+               " ② If it is already connected in Audio MIDI Setup > MIDI Studio > Bluetooth, disconnect it there\n"
+               "    (or connect it there and pick the 'SMC-Mixer' port instead of Bluetooth in the controller list)\n"
+               " ③ Allow this app (or Terminal) in System Settings > Privacy & Security > Bluetooth\n"
+               " ④ Disconnect phones and other devices, switch the SMC-Mixer off and on, and try again"))
 else:
-    BT_HELP = (" ① BLE-MIDI Connect 완전 종료 (작업표시줄 숨김 아이콘 포함)\n"
+    BT_HELP = (Both(" ① BLE-MIDI Connect 완전 종료 (작업표시줄 숨김 아이콘 포함)\n"
                " ② 휴대폰 등 다른 기기의 블루투스 연결 해제\n"
                " ③ SMC-Mixer 전원을 껐다 켜고 10초 뒤 다시 시도\n"
-               " ④ 그래도 안 되면 PC 블루투스를 껐다 켠 뒤 다시 시도")
+               " ④ 그래도 안 되면 PC 블루투스를 껐다 켠 뒤 다시 시도", " ① Close BLE-MIDI Connect completely (check the hidden taskbar icons too)\n"
+               " ② Disconnect phones and other devices from the SMC-Mixer\n"
+               " ③ Switch the SMC-Mixer off and on, wait 10 seconds, and try again\n"
+               " ④ If it still fails, turn the PC's Bluetooth off and on, then try again"))
 
 
 def parse_ble_midi(data):
@@ -1855,12 +1916,13 @@ def ensure_bleak(parent):
         return True
     except Exception:
         if FROZEN:
-            messagebox.showerror("블루투스", "이 프로그램에는 블루투스 부품이 포함되어 있지 않습니다.", parent=parent)
+            messagebox.showerror(tr("블루투스", "Bluetooth"), tr("이 프로그램에는 블루투스 부품이 포함되어 있지 않습니다.", "This build does not include the Bluetooth part."), parent=parent)
             return False
     if not messagebox.askyesno(
-            "블루투스 연결",
-            "블루투스 연결에 필요한 부품(bleak)을 설치합니다.\n"
-            "인터넷 연결이 필요하며 30초 정도 걸립니다.\n\n설치할까요?", parent=parent):
+            tr("블루투스 연결", "Bluetooth connection"),
+            tr("블루투스 연결에 필요한 부품(bleak)을 설치합니다.\n"
+            "인터넷 연결이 필요하며 30초 정도 걸립니다.\n\n설치할까요?", "The part needed for Bluetooth (bleak) will be installed.\n"
+            "This needs an internet connection and takes about 30 seconds.\n\nInstall now?"), parent=parent):
         return False
     import importlib
     import site
@@ -1869,7 +1931,7 @@ def ensure_bleak(parent):
     res = pip_install(["bleak"])
     parent.config(cursor="")
     if res.returncode != 0:
-        messagebox.showerror("설치 실패", (res.stdout + res.stderr)[-1200:], parent=parent)
+        messagebox.showerror(tr("설치 실패", "Install failed"), (res.stdout + res.stderr)[-1200:], parent=parent)
         return False
     try:
         sys.path.append(site.getusersitepackages())
@@ -1880,7 +1942,7 @@ def ensure_bleak(parent):
         import bleak  # noqa: F401
         return True
     except Exception:
-        messagebox.showinfo("설치 완료", "설치가 끝났습니다. 프로그램을 다시 실행해 주세요.", parent=parent)
+        messagebox.showinfo(tr("설치 완료", "Install complete"), tr("설치가 끝났습니다. 프로그램을 다시 실행해 주세요.", "Installation is complete. Please start the app again."), parent=parent)
         return False
 
 
@@ -1903,7 +1965,7 @@ async def find_paired_ble(keyword):
                 if dev is not None:
                     return nm, int(dev.bluetooth_address)
     except Exception as e:
-        print(f"(페어링 목록 조회 실패: {type(e).__name__}: {e})")
+        print(tr(f"(페어링 목록 조회 실패: {type(e).__name__}: {e})", f"(Reading the paired device list failed: {type(e).__name__}: {e})"))
     return None
 
 
@@ -1924,12 +1986,12 @@ async def unpair_ble(keyword):
             if keyword in (info.name or "").lower():
                 try:
                     res = await info.pairing.unpair_async()
-                    print(f"Windows의 예전 페어링 기록 삭제: {info.name} (결과 {int(res.status)})")
+                    print(tr(f"Windows의 예전 페어링 기록 삭제: {info.name} (결과 {int(res.status)})", f"Removed an old Windows pairing: {info.name} (result {int(res.status)})"))
                     removed += 1
                 except Exception as e:
-                    print(f"(페어링 삭제 실패: {type(e).__name__}: {e})")
+                    print(tr(f"(페어링 삭제 실패: {type(e).__name__}: {e})", f"(Removing the pairing failed: {type(e).__name__}: {e})"))
     except Exception as e:
-        print(f"(페어링 목록 조회 실패: {type(e).__name__}: {e})")
+        print(tr(f"(페어링 목록 조회 실패: {type(e).__name__}: {e})", f"(Reading the paired device list failed: {type(e).__name__}: {e})"))
     return removed
 
 
@@ -1957,7 +2019,7 @@ async def find_connected_mac(keyword):
             return None
         return BLEDevice(pick.identifier().UUIDString(), pick.name(), (pick, mgr))
     except Exception as e:
-        print(f"(이미 연결된 기기 조회 실패: {type(e).__name__}: {e})")
+        print(tr(f"(이미 연결된 기기 조회 실패: {type(e).__name__}: {e})", f"(Looking up connected devices failed: {type(e).__name__}: {e})"))
         return None
 
 
@@ -1968,11 +2030,11 @@ def speed_up_ble(client):
     try:
         from winrt.windows.devices.bluetooth import BluetoothLEPreferredConnectionParameters
     except Exception:
-        print("(빠른 연결 모드: 이 Windows에서는 지원되지 않음)")
+        print(tr("(빠른 연결 모드: 이 Windows에서는 지원되지 않음)", "(Fast connection mode: not supported by this Windows)"))
         return
     req = getattr(getattr(client, "_backend", None), "_requester", None)
     if req is None:
-        print("(빠른 연결 모드: 장치 핸들을 찾지 못함)")
+        print(tr("(빠른 연결 모드: 장치 핸들을 찾지 못함)", "(Fast connection mode: no device handle)"))
         return
 
     def interval():
@@ -1985,15 +2047,15 @@ def speed_up_ble(client):
         req.request_preferred_connection_parameters(
             BluetoothLEPreferredConnectionParameters.throughput_optimized)
     except Exception as e:
-        print(f"(빠른 연결 모드 요청 실패: {type(e).__name__})")
+        print(tr(f"(빠른 연결 모드 요청 실패: {type(e).__name__})", f"(Fast connection mode request failed: {type(e).__name__})"))
         return
     import time as _t
     _t.sleep(1.0)
     after = interval()
     if before and after:
-        print(f"빠른 연결 모드 적용: 응답 주기 {before:.1f}ms → {after:.1f}ms")
+        print(tr(f"빠른 연결 모드 적용: 응답 주기 {before:.1f}ms → {after:.1f}ms", f"Fast connection mode applied: response interval {before:.1f}ms → {after:.1f}ms"))
     else:
-        print("빠른 연결 모드 요청 완료")
+        print(tr("빠른 연결 모드 요청 완료", "Fast connection mode request complete"))
 
 
 def addr_str(n):
@@ -2036,7 +2098,7 @@ class BatteryProbe:
         self.asyncio = asyncio
         self.keyword = keyword.lower()
         self.battery = None        # 0~100
-        self.status = "확인 중…"
+        self.status = tr("확인 중…", "checking…")
         self.alive = True
         self.wake = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -2049,7 +2111,7 @@ class BatteryProbe:
             try:
                 loop.run_until_complete(self._once())
             except Exception as e:
-                self.status = f"확인 실패 ({type(e).__name__})"
+                self.status = tr(f"확인 실패 ({type(e).__name__})", f"check failed ({type(e).__name__})")
             self.wake.wait(self.INTERVAL)
             self.wake.clear()
 
@@ -2057,7 +2119,7 @@ class BatteryProbe:
         try:
             from bleak import BleakClient, BleakScanner
         except Exception:
-            self.status = "블루투스 부품(bleak) 없음"
+            self.status = tr("블루투스 부품(bleak) 없음", "no Bluetooth part (bleak)")
             return
         dev = None
         found = await BleakScanner.discover(timeout=4.0, return_adv=True)
@@ -2066,7 +2128,7 @@ class BatteryProbe:
                 dev = d
                 break
         if dev is None:
-            self.status = "SMC-Mixer 블루투스(BT)가 꺼져 있어 확인 불가" if self.battery is None else self.status
+            self.status = tr("SMC-Mixer 블루투스(BT)가 꺼져 있어 확인 불가", "SMC-Mixer Bluetooth (BT) is off, cannot check") if self.battery is None else self.status
             return
         client = BleakClient(dev)
         try:
@@ -2079,7 +2141,7 @@ class BatteryProbe:
                 self.status = "ok"
         except Exception:
             if self.battery is None:
-                self.status = "이 기기는 배터리 정보를 알려 주지 않음"
+                self.status = tr("이 기기는 배터리 정보를 알려 주지 않음", "this device does not report its battery")
         finally:
             try:
                 await client.disconnect()
@@ -2141,7 +2203,7 @@ class BleLink:
                     return d
             return None
         try:
-            print("블루투스 검색 중... (SMC-Mixer 전원을 켜 두세요)")
+            print(tr("블루투스 검색 중... (SMC-Mixer 전원을 켜 두세요)", "Searching over Bluetooth... (keep the SMC-Mixer switched on)"))
             dev = None
             for _ in range(3):
                 found = await BleakScanner.discover(timeout=5.0, return_adv=True)
@@ -2158,24 +2220,24 @@ class BleLink:
                     dev = await find_connected_mac(self.keyword)
                     if dev:
                         self.name = dev.name or dev.address
-                        print("이미 이 맥에 연결돼 있는 SMC-Mixer를 찾았습니다")
+                        print(tr("이미 이 맥에 연결돼 있는 SMC-Mixer를 찾았습니다", "Found an SMC-Mixer that is already connected to this Mac"))
                         break
             if not dev and IS_MAC:
-                print("검색에 보이지 않아, 이미 이 맥에 연결돼 있는 기기에서 찾는 중...")
+                print(tr("검색에 보이지 않아, 이미 이 맥에 연결돼 있는 기기에서 찾는 중...", "Not visible in the search. Looking among devices already connected to this Mac..."))
                 dev = await find_connected_mac(self.keyword)
                 if dev:
                     self.name = dev.name or dev.address
             if dev:
-                print(f"찾음: {self.name}  연결 중...")
+                print(tr(f"찾음: {self.name}  연결 중...", f"Found: {self.name}  connecting..."))
                 self.client = make_client(dev)
             else:
                 # 검색에 안 보이면: Windows에 페어링되어 이미 연결된 상태일 수 있음
-                print("검색에 보이지 않아 Windows 페어링 목록에서 찾는 중...")
+                print(tr("검색에 보이지 않아 Windows 페어링 목록에서 찾는 중...", "Not visible in the search. Looking in the Windows paired devices..."))
                 paired = await find_paired_ble(self.keyword)
                 if not paired:
-                    raise RuntimeError("SMC-Mixer를 찾지 못했습니다.\n" + BT_HELP)
+                    raise RuntimeError(tr("SMC-Mixer를 찾지 못했습니다.\n", "SMC-Mixer not found.\n") + BT_HELP)
                 self.name, num = paired
-                print(f"페어링된 장치 찾음: {self.name} ({addr_str(num)})  연결 중...")
+                print(tr(f"페어링된 장치 찾음: {self.name} ({addr_str(num)})  연결 중...", f"Paired device found: {self.name} ({addr_str(num)})  connecting..."))
                 self.client = make_client(addr_str(num))
                 be = getattr(self.client, "_backend", None)
                 if be is not None and hasattr(be, "_device_info"):
@@ -2189,58 +2251,61 @@ class BleLink:
                     break
                 except Exception as e:
                     last = e
-                    print(f"연결 시도 {attempt}/3 실패 ({type(e).__name__}) ...")
+                    print(tr(f"연결 시도 {attempt}/3 실패 ({type(e).__name__}) ...", f"Connection attempt {attempt}/3 failed ({type(e).__name__}) ..."))
                     try:
                         await self.client.disconnect()
                     except Exception:
                         pass
                     # 실패하면 오래된 페어링 기록을 지우고, 새로 검색해서 재연결
                     if await unpair_ble(self.keyword):
-                        print("※ Windows에 '장치를 연결할까요?' 창이 뜨면 [허용]을 눌러 주세요.")
+                        print(tr("※ Windows에 '장치를 연결할까요?' 창이 뜨면 [허용]을 눌러 주세요.", "※ If Windows asks whether to connect the device, choose [Allow]."))
                     await self.asyncio.sleep(1.0)
                     found = await BleakScanner.discover(timeout=5.0, return_adv=True)
                     for d, adv in found.values():
                         nm = (d.name or adv.local_name or "")
                         if self.keyword in nm.lower():
-                            print(f"다시 찾음: {nm}  재연결...")
+                            print(tr(f"다시 찾음: {nm}  재연결...", f"Found again: {nm}  reconnecting..."))
                             self.client = make_client(d)
                             break
                     await self.asyncio.sleep(1.5)
             if last is not None:
-                raise RuntimeError(f"연결 시간 초과 ({type(last).__name__}).\n" + BT_HELP)
-            print("연결됨. MIDI 신호 수신 준비 중...")
+                raise RuntimeError(tr(f"연결 시간 초과 ({type(last).__name__}).\n", f"Connection timed out ({type(last).__name__}).\n") + BT_HELP)
+            print(tr("연결됨. MIDI 신호 수신 준비 중...", "Connected. Getting ready to receive MIDI..."))
             for fix in range(3):
                 if self._has_midi():
                     break
                 seen = self._service_list()
-                print(f"MIDI 신호 통로를 찾지 못했습니다 (보이는 서비스: {seen or '없음'})")
+                print(tr(f"MIDI 신호 통로를 찾지 못했습니다 (보이는 서비스: {seen or '없음'})", f"MIDI channel not found (visible services: {seen or 'none'})"))
                 if fix == 2:
                     raise RuntimeError(
-                        "SMC-Mixer의 MIDI 신호 통로가 보이지 않습니다.\n"
+                        tr("SMC-Mixer의 MIDI 신호 통로가 보이지 않습니다.\n"
                         " ① Windows 설정 > Bluetooth 및 장치에서 SMC-Mixer를 [장치 제거]\n"
                         " ② SMC-Mixer 전원을 껐다 켜고 BT 버튼이 깜박이는지 확인\n"
-                        " ③ 이 앱에서 다시 [연동 시작] (Windows 설정에서 직접 페어링하지 마세요)")
-                print("Windows에 남은 예전 페어링 정보 때문일 수 있어, 지우고 새로 연결합니다...")
+                        " ③ 이 앱에서 다시 [연동 시작] (Windows 설정에서 직접 페어링하지 마세요)", "The SMC-Mixer's MIDI channel is not visible.\n"
+                        " ① In Windows Settings > Bluetooth & devices, choose [Remove device] for the SMC-Mixer\n"
+                        " ② Switch the SMC-Mixer off and on and check that the BT button is blinking\n"
+                        " ③ Press [Start link] in this app again (do not pair it in Windows Settings)"))
+                print(tr("Windows에 남은 예전 페어링 정보 때문일 수 있어, 지우고 새로 연결합니다...", "An old Windows pairing may be the cause. Removing it and connecting again..."))
                 try:
                     await self.client.disconnect()
                 except Exception:
                     pass
                 if await unpair_ble(self.keyword):
-                    print("※ Windows에 '장치를 연결할까요?' 창이 뜨면 [허용]을 눌러 주세요.")
+                    print(tr("※ Windows에 '장치를 연결할까요?' 창이 뜨면 [허용]을 눌러 주세요.", "※ If Windows asks whether to connect the device, choose [Allow]."))
                 await self.asyncio.sleep(2.0)
                 d = await rescan(8.0)
                 if d is None:
-                    print("다시 검색했지만 보이지 않습니다 — SMC-Mixer 전원을 껐다 켜 주세요. 계속 찾는 중...")
+                    print(tr("다시 검색했지만 보이지 않습니다 — SMC-Mixer 전원을 껐다 켜 주세요. 계속 찾는 중...", "Still not visible — please switch the SMC-Mixer off and on. Searching..."))
                     await self.asyncio.sleep(3.0)
                     d = await rescan(10.0)
                 if d is None:
                     continue
-                print(f"다시 찾음: {self.name}  새로 연결 중...")
+                print(tr(f"다시 찾음: {self.name}  새로 연결 중...", f"Found again: {self.name}  making a new connection..."))
                 self.client = make_client(d)
                 try:
                     await self.client.connect(timeout=20.0)
                 except Exception as e:
-                    print(f"재연결 실패 ({type(e).__name__})")
+                    print(tr(f"재연결 실패 ({type(e).__name__})", f"Reconnecting failed ({type(e).__name__})"))
             speed_up_ble(self.client)
             await self.client.start_notify(BLE_MIDI_CHAR, self._on_notify)
         except Exception as e:
@@ -2277,13 +2342,13 @@ class BleLink:
             pass
         if self.battery_supported is None:
             self.battery_supported = False
-            print("(이 SMC-Mixer는 블루투스로 배터리 잔량을 알려 주지 않습니다)")
+            print(tr("(이 SMC-Mixer는 블루투스로 배터리 잔량을 알려 주지 않습니다)", "(This SMC-Mixer does not report its battery over Bluetooth)"))
         return False
 
     async def _battery_loop(self):
         """연결 중 1분마다 배터리 잔량을 읽음. 멈추라는 신호가 오면 종료"""
         if await self._read_battery():
-            print(f"🔋 SMC-Mixer 배터리 {self.battery}%")
+            print(tr(f"🔋 SMC-Mixer 배터리 {self.battery}%", f"🔋 SMC-Mixer battery {self.battery}%"))
             try:
                 await self.client.start_notify(BATTERY_CHAR, self._on_battery)
             except Exception:
@@ -2296,7 +2361,7 @@ class BleLink:
                     old = self.battery
                     await self._read_battery()
                     if self.battery is not None and old is not None and self.battery <= 20 < old:
-                        print(f"⚠ SMC-Mixer 배터리 부족 ({self.battery}%) — 충전해 주세요")
+                        print(tr(f"⚠ SMC-Mixer 배터리 부족 ({self.battery}%) — 충전해 주세요", f"⚠ SMC-Mixer battery low ({self.battery}%) — please charge it"))
 
     def _set_battery(self, pct):
         # 잔량이 출렁이므로 값이 오른다고 '충전 중'으로 보지 않는다 (충전 중 표시는 USB가 꽂혔을 때만)
@@ -2310,7 +2375,7 @@ class BleLink:
 
     def _on_disc(self, _client):
         if self.stop_evt and not self.stop_evt.is_set():
-            print("⚠ 블루투스 연결이 끊어졌습니다. [연동 중지] 후 다시 시작하세요.")
+            print(tr("⚠ 블루투스 연결이 끊어졌습니다. [연동 중지] 후 다시 시작하세요.", "⚠ Bluetooth connection lost. Press [Stop link], then start again."))
 
     def _on_notify(self, _handle, data):
         for m in parse_ble_midi(bytes(data)):
@@ -2330,7 +2395,6 @@ class BleLink:
         self.thread.join(timeout=5)
 
 
-SETTINGS = os.path.join(CFG_DIR, "smc_x18_settings.json")
 LOG = queue.Queue()
 
 
@@ -2376,7 +2440,7 @@ C = dict(
     mint="#5eead4", amber="#f5a524", green="#34d399",
 )
 SIDEBAR_W = 420
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.9.0"
 
 # ---------------------------------------------------------------- 새 버전 알림
 # 켤 때 한 번, 공개 저장소의 최신 릴리스만 확인한다. 받기는 사용자가 누를 때만(브라우저로), 스스로 바꾸거나 다시 켜지 않는다.
@@ -2830,7 +2894,7 @@ class FakeX18:
         except Exception as e:
             if not getattr(self, "_err_shown", False):
                 self._err_shown = True
-                print(f"페이더 화면 그리기 오류: {e}")
+                print(tr(f"페이더 화면 그리기 오류: {e}", f"Fader view drawing error: {e}"))
         self.cv.after(50, self.draw)
 
     def _draw(self):
@@ -2869,16 +2933,16 @@ class FakeX18:
 
         # ---- 머리글: 제목 · 모드 · 뱅크
         hy = 27 * s
-        t = cv.create_text(X(self.MARGIN), hy, text="페이더", anchor="w", fill=C["text"], font=F(15, "bold"))
+        t = cv.create_text(X(self.MARGIN), hy, text=tr("페이더", "Faders"), anchor="w", fill=C["text"], font=F(15, "bold"))
         tx = cv.bbox(t)[2] + 12 * s
         if br is None:
-            mode, mc = "가상 X18 · 대기", C["dim"]
+            mode, mc = tr("가상 X18 · 대기", "Virtual X18 · idle"), C["dim"]
         elif real:
-            mode, mc = "실제 X18 미러", C["green"]
+            mode, mc = tr("실제 X18 미러", "Mirroring the real X18"), C["green"]
         elif real is False:
-            mode, mc = "가상 X18 (믹서 응답 없음)", C["amber"]
+            mode, mc = tr("가상 X18 (믹서 응답 없음)", "Virtual X18 (no answer from mixer)"), C["amber"]
         else:
-            mode, mc = "X18 확인 중…", C["amber"]
+            mode, mc = tr("X18 확인 중…", "Checking X18…"), C["amber"]
         mt = cv.create_text(tx + 12 * s, hy, text=mode, anchor="w", fill=mc, font=F(10, "bold"))
         b = cv.bbox(mt)
         bg_id = rrect(cv, tx, hy - 12 * s, b[2] + 12 * s, hy + 12 * s, 12 * s, fill=shade(mc, -0.78), outline=shade(mc, -0.45))
@@ -2888,7 +2952,7 @@ class FakeX18:
         for i in reversed(range(len(Bridge.BANKS))):
             a, z = Bridge.BANKS[i]
             sel = br is not None and br.bank == i
-            label = f"뱅크 {i + 1}   CH {a}–{z}" if a != z else f"뱅크 {i + 1}   CH {a}"
+            label = tr(f"뱅크 {i + 1}   CH {a}–{z}", f"Bank {i + 1}   CH {a}–{z}") if a != z else tr(f"뱅크 {i + 1}   CH {a}", f"Bank {i + 1}   CH {a}")
             lt = cv.create_text(xr - 14 * s, hy, text=label, anchor="e", font=F(10, "bold" if sel else "normal"),
                                 fill=C["accent_ink"] if sel else C["sub"])
             lb = cv.bbox(lt)
@@ -2904,10 +2968,10 @@ class FakeX18:
         if recent:
             x_a, x_b = b[2] + 30 * s, bank_left - 16 * s
             if x_b - x_a > 80 * s:
-                rt = cv.create_text(x_a, hy, text="최근 조작  " + recent, anchor="w", fill=C["accent"], font=F(10))
+                rt = cv.create_text(x_a, hy, text=tr("최근 조작  ", "Last move  ") + recent, anchor="w", fill=C["accent"], font=F(10))
                 while cv.bbox(rt)[2] > x_b and len(recent) > 4:
                     recent = recent[:-2]
-                    cv.itemconfigure(rt, text="최근 조작  " + recent + "…")
+                    cv.itemconfigure(rt, text=tr("최근 조작  ", "Last move  ") + recent + "…")
 
         # ---- 채널 스트립
         y0 = self.TOP_H * s
@@ -3060,11 +3124,11 @@ class FakeX18:
             lx = cv.bbox(t2)[2] + 22 * s
 
         legend(lambda x, yy: rrect(cv, x, yy - 7 * s, x + 16 * s, yy + 7 * s, 4 * s, fill="#14232a", outline=C["accent2"]),
-               "SMC-Mixer 1~5번이 조작하는 채널")
+               tr("SMC-Mixer 1~5번이 조작하는 채널", "Channels on SMC-Mixer strips 1-5"))
         legend(lambda x, yy: rrect(cv, x, yy - 7 * s, x + 16 * s, yy + 7 * s, 4 * s, fill="", outline=C["yellow"], width=2),
-               "방금 바뀐 채널")
+               tr("방금 바뀐 채널", "Just changed"))
         legend(lambda x, yy: rrect(cv, x, yy - 6 * s, x + 16 * s, yy + 6 * s, 3 * s, fill="", outline="#8592a8", dash=(3, 2)),
-               "튐 방지 대기 (물리 페이더 위치)")
+               tr("튐 방지 대기 (물리 페이더 위치)", "On hold (physical fader position)"))
         legend(lambda x, yy: rrect(cv, x, yy - 6 * s, x + 16 * s, yy + 6 * s, 3 * s, fill=C["mint"], outline=""),
                "0 dB")
         cv.create_text(X(self.BASE_W - self.MARGIN), ly, text="SMC 6 = AUX · 7 = FX1 · 8 = MAIN", anchor="e", fill=C["dim"], font=F(10))
@@ -3108,9 +3172,10 @@ class App:
         self._batt_note = None
         self._batt_key = None
         self._live_txt = None
+        self.closed = False          # 언어를 바꿔 화면을 새로 만들면 True
         cfg = load_settings()
 
-        root.title(f"SMC-X18 연동  v{APP_VERSION}")
+        root.title(tr(f"SMC-X18 연동  v{APP_VERSION}", f"SMC-X18 Bridge  v{APP_VERSION}"))
         try:   # 창 아이콘 (exe 안에 포함된 아이콘 또는 같은 폴더의 SMC-X18.ico)
             base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(sys.argv[0])))
             ico = os.path.join(base, "SMC-X18.ico")
@@ -3185,11 +3250,17 @@ class App:
             logo.create_rectangle(x - 3.5, yy - 2, x + 3.5, yy + 2, fill=C["accent_ink"], outline="")
         tt = tk.Frame(hdr, bg=C["side"])
         tt.pack(side="left", padx=12)
-        tk.Label(tt, text="SMC-X18 연동", bg=C["side"], fg=C["text"], font=(FONT_UI, 17, "bold")).pack(anchor="w")
+        tk.Label(tt, text=tr("SMC-X18 연동", "SMC-X18 Bridge"), bg=C["side"], fg=C["text"], font=(FONT_UI, 17, "bold")).pack(anchor="w")
         tk.Label(tt, text="SMC-Mixer  →  Behringer X18 / XR18", bg=C["side"], fg=C["sub"],
                  font=(FONT_UI, 10)).pack(anchor="w")
-        tk.Label(hdr, text=f"v{APP_VERSION}", bg=C["card"], fg=C["sub"], font=(FONT_MONO, 9),
-                 padx=7, pady=2).pack(side="right", anchor="n", pady=(4, 0))
+        hr = tk.Frame(hdr, bg=C["side"])
+        hr.pack(side="right", anchor="n")
+        tk.Label(hr, text=f"v{APP_VERSION}", bg=C["card"], fg=C["sub"], font=(FONT_MONO, 9),
+                 padx=7, pady=2).pack(anchor="e")
+        self.lang = tk.StringVar(value=LANG)
+        ls = Segmented(hr, [("ko", "한"), ("en", "EN")], self.lang, self.set_lang, height=26)
+        ls.configure(width=70)
+        ls.pack(anchor="e", pady=(4, 0))
 
         # 새 버전 알림 자리 (새 버전이 있을 때만 보인다 — 창을 새로 띄우거나 앞으로 가져오지 않음)
         self.update_found = None
@@ -3211,7 +3282,7 @@ class App:
         self.spath.pack(side="right")
         chips = tk.Frame(sc, bg=C["card"])
         chips.pack(fill="x", padx=16, pady=(8, 0))
-        self.chip_ctl, self.chip_x18, self.chip_ql = Chip(chips, "컨트롤러"), Chip(chips, "X18 믹서"), Chip(chips, "큐 재생")
+        self.chip_ctl, self.chip_x18, self.chip_ql = Chip(chips, tr("컨트롤러", "Controller")), Chip(chips, tr("X18 믹서", "X18 mixer")), Chip(chips, tr("큐 재생", "Cue app"))
         for k, c in enumerate((self.chip_ctl, self.chip_x18, self.chip_ql)):
             c.grid(row=0, column=k, sticky="ew", padx=(0 if k == 0 else 6, 0))
             chips.columnconfigure(k, weight=1, uniform="chip")
@@ -3224,14 +3295,14 @@ class App:
         self.batt.pack(side="left", fill="x", padx=(8, 0))
         tk.Frame(sc, bg=C["card"], height=12).pack(fill="x")
 
-        self.btn = PillButton(L, text="▶   연동 시작", command=self.toggle, bg=C["accent"], fg=C["accent_ink"],
+        self.btn = PillButton(L, text=tr("▶   연동 시작", "▶   Start link"), command=self.toggle, bg=C["accent"], fg=C["accent_ink"],
                               height=46, font=(FONT_UI, 14, "bold"), radius=12)
         self.btn.pack(fill="x", padx=18, pady=(0, 12))
 
         # 연결 설정
-        body = make_card(L, "연결")
+        body = make_card(L, tr("연결", "Connection"))
         body.columnconfigure(1, weight=1)
-        tk.Label(body, text="컨트롤러", bg=C["card"], fg=C["sub"], font=(FONT_UI, 11)).grid(row=0, column=0, sticky="w", padx=(0, 12))
+        tk.Label(body, text=tr("컨트롤러", "Controller"), bg=C["card"], fg=C["sub"], font=(FONT_UI, 11)).grid(row=0, column=0, sticky="w", padx=(0, 12))
         row = tk.Frame(body, bg=C["card"])
         row.grid(row=0, column=1, sticky="ew")
         rb = PillButton(row, text="↻", command=self.refresh_devices, bg="#262c38", fg=C["text"], height=34, width=38,
@@ -3255,18 +3326,18 @@ class App:
             kt = "auto"
         KEY_TARGET = kt
         self.key_target = tk.StringVar(value=kt)
-        body = make_card(L, "큐 프로그램 · 화면")
-        setting_row(body, "큐 프로그램 연동", "▶ GO · ■ 일시정지 · ● 전체 정지 · ◀◀ ▶▶ 큐 선택", self.qlab_on, self.toggle_qlab)
+        body = make_card(L, tr("큐 프로그램 · 화면", "Cue app · view"))
+        setting_row(body, tr("큐 프로그램 연동", "Cue app link"), tr("▶ GO · ■ 일시정지 · ● 전체 정지 · ◀◀ ▶▶ 큐 선택", "▶ GO · ■ pause · ● stop all · ◀◀ ▶▶ pick a cue"), self.qlab_on, self.toggle_qlab)
         ca = cfg.get("cue_app", "multiplay")
         self.cue_app = tk.StringVar(value=ca if ca in CUE_APPS else "multiplay")
         row = tk.Frame(body, bg=C["card"])
         row.pack(fill="x", pady=(8, 0))
-        tk.Label(row, text="프로그램", bg=C["card"], fg=C["sub"], font=(FONT_UI, 11)).pack(side="left", padx=(0, 12))
+        tk.Label(row, text=tr("프로그램", "App"), bg=C["card"], fg=C["sub"], font=(FONT_UI, 11)).pack(side="left", padx=(0, 12))
         Segmented(row, [("multiplay", "MultiPlay"), ("winqlab", "GoPause")], self.cue_app,
                   self.set_cue_app, height=32).pack(side="left", fill="x", expand=True)
         row = self.mp_row = tk.Frame(body, bg=C["card"])
         row.pack(fill="x", pady=(8, 0))
-        tk.Label(row, text="MultiPlay 포트", bg=C["card"], fg=C["sub"], font=(FONT_UI, 11)).pack(side="left", padx=(0, 12))
+        tk.Label(row, text=tr("MultiPlay 포트", "MultiPlay port"), bg=C["card"], fg=C["sub"], font=(FONT_UI, 11)).pack(side="left", padx=(0, 12))
         wrap, self.qlab_pw = make_entry(row)
         self.qlab_pw.insert(0, str(cfg.get("mp_port", MULTIPLAY_PORT)))
         wrap.pack(side="left", fill="x", expand=True)
@@ -3274,20 +3345,20 @@ class App:
         self.mp_sep.pack(fill="x", pady=10)
         if self.cue_app.get() == "winqlab":
             self.mp_row.pack_forget()
-        setting_row(body, "페이더 화면", None, self.sim, self.toggle_sim)
+        setting_row(body, tr("페이더 화면", "Fader view"), None, self.sim, self.toggle_sim)
         if IS_MAC or IS_WIN:
-            setting_row(body, "자동 화면 전환", None, self.qlab_front, self.toggle_qlab_front, pady=(8, 0))
+            setting_row(body, tr("자동 화면 전환", "Auto-switch window"), None, self.qlab_front, self.toggle_qlab_front, pady=(8, 0))
             row = tk.Frame(body, bg=C["card"])
             row.pack(fill="x", pady=(8, 0))
-            tk.Label(row, text="믹서 조작 시", bg=C["card"], fg=C["dim"], font=(FONT_UI, 10)).pack(side="left", padx=(0, 10))
-            Segmented(row, [("app", "이 앱"), ("xair", "X-AIR Edit")], self.front_target,
+            tk.Label(row, text=tr("믹서 조작 시", "On mixer moves"), bg=C["card"], fg=C["dim"], font=(FONT_UI, 10)).pack(side="left", padx=(0, 10))
+            Segmented(row, [("app", tr("이 앱", "This app")), ("xair", "X-AIR Edit")], self.front_target,
                       self.toggle_qlab_front, height=32).pack(side="left", fill="x", expand=True)
 
         # ◀ ▶ 방향키를 받을 프로그램
         tk.Frame(body, bg=C["line"], height=1).pack(fill="x", pady=10)
-        tk.Label(body, text="◀ ▶ 발표자 도구 컨트롤 (슬라이드 넘김)", bg=C["card"], fg=C["text"],
+        tk.Label(body, text=tr("◀ ▶ 발표자 도구 컨트롤 (슬라이드 넘김)", "◀ ▶ Presenter control (next/previous slide)"), bg=C["card"], fg=C["text"],
                  font=(FONT_UI, 12, "bold"), anchor="w").pack(fill="x")
-        opts = [("auto", "자동"), ("ppt", "PPT"), ("keynote", "Keynote"), ("canva", "Canva"), ("web", "브라우저")]
+        opts = [("auto", tr("자동", "Auto")), ("ppt", "PPT"), ("keynote", "Keynote"), ("canva", "Canva"), ("web", tr("브라우저", "Browser"))]
         if IS_WIN:
             opts = [o for o in opts if o[0] != "keynote"]
         Segmented(body, opts, self.key_target, self.set_key_target, height=32).pack(fill="x", pady=(8, 0))
@@ -3295,8 +3366,8 @@ class App:
         # 활동 기록
         lh = tk.Frame(L, bg=C["side"])
         lh.pack(fill="x", padx=18, pady=(2, 6))
-        tk.Label(lh, text="활동 기록", bg=C["side"], fg=C["sub"], font=(FONT_UI, 10, "bold")).pack(side="left")
-        clr = tk.Label(lh, text="지우기", bg=C["side"], fg=C["dim"], font=(FONT_UI, 10), cursor="hand2")
+        tk.Label(lh, text=tr("활동 기록", "Activity log"), bg=C["side"], fg=C["sub"], font=(FONT_UI, 10, "bold")).pack(side="left")
+        clr = tk.Label(lh, text=tr("지우기", "Clear"), bg=C["side"], fg=C["dim"], font=(FONT_UI, 10), cursor="hand2")
         clr.pack(side="right")
         clr.bind("<Button-1>", lambda e: self.clear_log())
         lf = tk.Frame(L, bg=C["field"], highlightthickness=1, highlightbackground=C["line"])
@@ -3308,7 +3379,7 @@ class App:
         self.log.tag_configure("err", foreground="#f87171")
         self.log.tag_configure("ok", foreground=C["accent"])
         self.log.tag_configure("dim", foreground=C["dim"])
-        self.write("[안내] 1~5 채널: 노브 게인 · M 뮤트 · S 솔로 · R 리버브 · ■ 0 dB / 6 AUX · 7 FX1 · 8 MAIN / ◀ ▶ 키보드 좌우 · ▲ ▼ 컴퓨터 볼륨 · 뱅크는 화면 위 '뱅크' 칸 클릭")
+        self.write(tr("[안내] 1~5 채널: 노브 게인 · M 뮤트 · S 솔로 · R 리버브 · ■ 0 dB / 6 AUX · 7 FX1 · 8 MAIN / ◀ ▶ 키보드 좌우 · ▲ ▼ 컴퓨터 볼륨 · 뱅크는 화면 위 '뱅크' 칸 클릭", "[Info] Strips 1-5: knob gain · M mute · S solo · R reverb · ■ 0 dB / 6 AUX · 7 FX1 · 8 MAIN / ◀ ▶ arrow keys · ▲ ▼ computer volume · click a 'Bank' box above the faders to change banks"))
 
         self.set_state("idle")
         self.show_battery()
@@ -3349,8 +3420,8 @@ class App:
 
     def set_state(self, kind, path=""):
         """상단 상태 표시: idle(대기) / run(연동 중) / busy(연결 중)"""
-        title, col = {"idle": ("대기 중", "#4a5162"), "run": ("연동 중", C["green"]),
-                      "busy": ("연결 중…", C["amber"])}[kind]
+        title, col = {"idle": (tr("대기 중", "Idle"), "#4a5162"), "run": (tr("연동 중", "Link running"), C["green"]),
+                      "busy": (tr("연결 중…", "Connecting…"), C["amber"])}[kind]
         self.sdot.delete("all")
         if kind == "run":
             self.sdot.create_oval(0, 0, 14, 14, fill=shade(col, -0.6), outline="")
@@ -3362,44 +3433,74 @@ class App:
         import time as _t
         inp, br, osc = self.inp, self.bridge, self.osc
         if inp is None:
-            self.chip_ctl.set("off", "연결 안 됨")
+            self.chip_ctl.set("off", tr("연결 안 됨", "Not linked"))
         elif isinstance(inp, BleLink) and not inp.ready.is_set():
-            self.chip_ctl.set("wait", "연결 중…")
+            self.chip_ctl.set("wait", tr("연결 중…", "Linking…"))
         else:
-            self.chip_ctl.set("ok", "블루투스" if isinstance(inp, BleLink) else "USB")
+            self.chip_ctl.set("ok", tr("블루투스", "Bluetooth") if isinstance(inp, BleLink) else "USB")
         if osc is None:
-            self.chip_x18.set("off", "대기")
+            self.chip_x18.set("off", tr("대기", "Idle"))
         elif osc.real_ok:
-            self.chip_x18.set("ok", "연결됨")
+            self.chip_x18.set("ok", tr("연결됨", "Online"))
         elif osc.real_ok is False:
-            self.chip_x18.set("wait", "가상 모드")
+            self.chip_x18.set("wait", tr("가상 모드", "Virtual"))
         else:
-            self.chip_x18.set("wait", "확인 중…")
+            self.chip_x18.set("wait", tr("확인 중…", "Checking"))
         ql = br.qlab if br is not None else None
         if ql is None:
-            self.chip_ql.set("off", "대기" if (self.qlab_on.get() and br is None) else "꺼짐")
+            self.chip_ql.set("off", tr("대기", "Idle") if (self.qlab_on.get() and br is None) else tr("꺼짐", "Off"))
         elif ql.playing:
-            self.chip_ql.set("ok", "재생 중")
+            self.chip_ql.set("ok", tr("재생 중", "Playing"))
         elif ql.paused:
-            self.chip_ql.set("wait", "일시정지")
+            self.chip_ql.set("wait", tr("일시정지", "Paused"))
         else:
-            self.chip_ql.set("ok", "켜짐")
+            self.chip_ql.set("ok", tr("켜짐", "On"))
 
     def refresh_devices(self, prefer=None):
-        names = list(mido.get_input_names()) + [BT_LABEL]
+        if prefer in (BT_LABEL.ko, BT_LABEL.en):      # 다른 언어로 저장된 이름도 알아봄
+            prefer = str(BT_LABEL)
+        names = list(mido.get_input_names()) + [str(BT_LABEL)]
         self.dev["values"] = names
         pick = None
         for n in names:
             if prefer and n == prefer:
                 pick = n
                 break
-            if pick is None and "smc" in n.lower() and n != BT_LABEL:
+            if pick is None and "smc" in n.lower() and n != str(BT_LABEL):
                 pick = n
         if pick:
             self.dev.set(pick)
         else:
-            self.dev.set(BT_LABEL)
-            self.write("USB로 연결된 SMC-Mixer가 없어 블루투스를 선택했습니다.")
+            self.dev.set(str(BT_LABEL))
+            self.write(tr("USB로 연결된 SMC-Mixer가 없어 블루투스를 선택했습니다.", "No SMC-Mixer on USB, so Bluetooth is selected."))
+
+    # ---- 화면 언어
+    def set_lang(self):
+        """한국어 ↔ 영어. 연동 중에는 바꾸지 않는다 (공연 중에 화면이 다시 그려지지 않게)"""
+        global LANG
+        v = self.lang.get()
+        if v == LANG:
+            return
+        if self.inp is not None:
+            self.lang.set(LANG)
+            self.write(tr("[안내] 연동 중에는 언어를 바꿀 수 없습니다. 먼저 연동을 중지하세요.",
+                          "[Info] The language can't be changed while the link is running. Stop the link first."))
+            return
+        save_settings({"lang": v, "geometry": self.root.geometry(), "ip": self.ip.get().strip(),
+                       "device": self.dev.get(), "qlab": bool(self.qlab_on.get()), "mp_port": self.qlab_pw.get().strip()})
+        LANG = v
+        self.root.after_idle(self._rebuild)
+
+    def _rebuild(self):
+        """창은 그대로 두고 안의 내용만 새 언어로 다시 만든다"""
+        root = self.root
+        self.closed = True
+        self.fake.close()
+        for ev in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            root.unbind_all(ev)
+        for w in root.winfo_children():
+            w.destroy()
+        App(root)
 
     # ---- 새 버전 알림
     def check_update(self):
@@ -3408,26 +3509,26 @@ class App:
 
     def show_update(self, ver, url):
         bar = self.update_bar
-        tk.Label(bar, text=f"새 버전이 있어요 · {ver}", bg=C["card"], fg=C["text"],
+        tk.Label(bar, text=tr(f"새 버전이 있어요 · {ver}", f"New version available · {ver}"), bg=C["card"], fg=C["text"],
                  font=(FONT_UI, 11, "bold")).pack(side="left", padx=(14, 0), pady=8)
         close = tk.Label(bar, text="✕", bg=C["card"], fg=C["dim"], font=(FONT_UI, 11), cursor="hand2")
         close.pack(side="right", padx=(8, 12))
         close.bind("<Button-1>", lambda e: bar.pack_forget())
-        PillButton(bar, text="받기", command=lambda: self.open_update(url), bg=C["accent2"], fg="#ffffff",
+        PillButton(bar, text=tr("받기", "Get it"), command=lambda: self.open_update(url), bg=C["accent2"], fg="#ffffff",
                    height=28, width=64, font=(FONT_UI, 11, "bold"), radius=8).pack(side="right", pady=6)
         bar.pack(fill="x", padx=18, pady=(0, 10), after=self._update_after)
 
     def open_update(self, url):
         """받기: 브라우저로 내려받는다. 연동 중에는 브라우저가 앞을 가리지 않게 열지 않는다"""
         if self.inp is not None:
-            self.write("[안내] 연동을 중지한 뒤 받기를 누르세요 (연동 중에는 브라우저를 열지 않습니다)")
+            self.write(tr("[안내] 연동을 중지한 뒤 받기를 누르세요 (연동 중에는 브라우저를 열지 않습니다)", "[Info] Stop the link first, then press Get it (the browser stays closed while the link is running)"))
             return
         try:
             import webbrowser
             webbrowser.open(url)
-            self.write("[안내] 브라우저에서 새 버전을 내려받습니다. 이 프로그램은 그대로 계속 쓸 수 있습니다")
+            self.write(tr("[안내] 브라우저에서 새 버전을 내려받습니다. 이 프로그램은 그대로 계속 쓸 수 있습니다", "[Info] Your browser is downloading the new version. You can keep using this app as it is"))
         except Exception:
-            self.write(f"[안내] 새 버전 받는 곳: {url}")
+            self.write(tr(f"[안내] 새 버전 받는 곳: {url}", f"[Info] Get the new version here: {url}"))
 
     def clear_log(self):
         self.log.configure(state="normal")
@@ -3435,8 +3536,13 @@ class App:
         self.log.configure(state="disabled")
 
     def write(self, line):
-        tag = ("err" if any(k in line for k in ("실패", "오류", "⚠", "없음")) else
-               "ok" if any(k in line for k in ("연동 시작", "완료", "켜짐", "연결됨")) else
+        low = line.lower()
+        bad = ("실패", "오류", "⚠", "없음") if LANG == "ko" else \
+              ("failed", "error", "⚠", "could not", "not found", "no answer", "timed out")
+        good = ("연동 시작", "완료", "켜짐", "연결됨") if LANG == "ko" else \
+               ("link started", "complete", "turned on", "connected")
+        tag = ("err" if any(k in low for k in bad) else
+               "ok" if any(k in low for k in good) else
                "dim" if line.startswith("[") else ())
         self.log.configure(state="normal")
         self.log.insert("end", line + "\n", tag)
@@ -3542,26 +3648,26 @@ class App:
         link = self.inp if isinstance(self.inp, BleLink) else None
         pct, charging = None, False
         if self.bridge is None and link is None:
-            txt = "배터리 · 연동을 시작하면 표시됩니다"
+            txt = tr("배터리 · 연동을 시작하면 표시됩니다", "Battery · shown once the link is running")
         elif link is not None:
             pct = link.battery
             charging = pct is not None and self.usb_plugged()
-            txt = (f"배터리 {pct}%  ·  충전 중" if charging else
-                   f"배터리 {pct}%  ·  블루투스 연결" if pct is not None else
-                   "배터리 · 이 기기는 배터리 정보를 알려 주지 않음" if link.battery_supported is False else
-                   "배터리 · 확인 중…")
+            txt = (tr(f"배터리 {pct}%  ·  충전 중", f"Battery {pct}%  ·  charging") if charging else
+                   tr(f"배터리 {pct}%  ·  블루투스 연결", f"Battery {pct}%  ·  over Bluetooth") if pct is not None else
+                   tr("배터리 · 이 기기는 배터리 정보를 알려 주지 않음", "Battery · this device does not report its battery") if link.battery_supported is False else
+                   tr("배터리 · 확인 중…", "Battery · checking…"))
         else:
             charging = True
-            short = {"SMC-Mixer 블루투스(BT)가 꺼져 있어 확인 불가": "BT 꺼짐 · 확인 불가",
-                     "이 기기는 배터리 정보를 알려 주지 않음": "기기가 잔량 정보 미지원",
-                     "블루투스 부품(bleak) 없음": "블루투스 부품 없음",
-                     "확인 중…": "확인 중…"}
+            short = {tr("SMC-Mixer 블루투스(BT)가 꺼져 있어 확인 불가", "SMC-Mixer Bluetooth (BT) is off, cannot check"): tr("BT 꺼짐 · 확인 불가", "BT off · cannot check"),
+                     tr("이 기기는 배터리 정보를 알려 주지 않음", "this device does not report its battery"): tr("기기가 잔량 정보 미지원", "level not reported"),
+                     tr("블루투스 부품(bleak) 없음", "no Bluetooth part (bleak)"): tr("블루투스 부품 없음", "no Bluetooth part"),
+                     tr("확인 중…", "checking…"): tr("확인 중…", "checking…")}
             if self.probe is not None:
                 pct = self.probe.battery
-                txt = (f"배터리 {pct}%  ·  USB 충전 중" if pct is not None else
-                       f"배터리 · {short.get(self.probe.status, self.probe.status)}  ·  USB 충전 중")
+                txt = (tr(f"배터리 {pct}%  ·  USB 충전 중", f"Battery {pct}%  ·  charging over USB") if pct is not None else
+                       tr(f"배터리 · {short.get(self.probe.status, self.probe.status)}  ·  USB 충전 중", f"Battery · {short.get(self.probe.status, self.probe.status)}  ·  charging over USB"))
             else:
-                txt = f"배터리 · {self._batt_note or '확인 불가'}  ·  USB 충전 중"
+                txt = tr(f"배터리 · {self._batt_note or '확인 불가'}  ·  USB 충전 중", f"Battery · {self._batt_note or 'cannot check'}  ·  charging over USB")
         key = (pct, charging, txt)
         if key == self._batt_key:
             return
@@ -3571,6 +3677,8 @@ class App:
         self.batt.configure(text=txt, fg=C["red"] if low else (C["text"] if pct is not None else C["sub"]))
 
     def poll_log(self):
+        if self.closed:
+            return
         br0 = self.bridge
         # 화면 자동 전환: 컨트롤러를 조작할 때마다 확인해서, 그 화면이 맨 앞이 아니면 다시 가져옴
         # (슬라이드 넘김 등으로 다른 창이 앞에 와 있어도 다음 조작 때 제대로 돌아옴)
@@ -3668,7 +3776,7 @@ class App:
                     v = osc.real.query(key, timeout=0.25)
                     if v is not None:
                         fake.state[key] = v
-                print("가상 X18 화면을 실제 믹서 값으로 맞췄습니다.")
+                print(tr("가상 X18 화면을 실제 믹서 값으로 맞췄습니다.", "The fader view now shows the real mixer's values."))
             elif br:
                 for c in range(1, NUM_CH + 1):
                     fake.state[f"/ch/{c:02d}/mix/on"] = 0 if br.mute[c - 1] else 1
@@ -3697,9 +3805,9 @@ class App:
         cfg = load_settings()
         cfg["key_target"] = KEY_TARGET
         save_settings(cfg)
-        self.write(f"◀ ▶ 컨트롤 대상: {KEY_TARGET_NAMES[KEY_TARGET]}"
-                   + (" (이 앱 말고 직전에 쓰던 프로그램)" if KEY_TARGET == "auto"
-                      else " — 버튼을 누르면 그 프로그램의 발표자 도구 창이 앞으로 옵니다"))
+        self.write(tr(f"◀ ▶ 컨트롤 대상: {KEY_TARGET_NAMES[KEY_TARGET]}", f"◀ ▶ control: {KEY_TARGET_NAMES[KEY_TARGET]}")
+                   + (tr(" (이 앱 말고 직전에 쓰던 프로그램)", " (the app you used just before this one)") if KEY_TARGET == "auto"
+                      else tr(" — 버튼을 누르면 그 프로그램의 발표자 도구 창이 앞으로 옵니다", " — pressing the buttons brings that app's presenter window to the front")))
 
     def toggle_qlab_front(self):
         br = self.bridge
@@ -3728,7 +3836,7 @@ class App:
             br.qlab = None
             self.toggle_qlab()
         else:
-            self.write(f"큐 프로그램: {CUE_APPS[self.cue_app.get()]}")
+            self.write(tr(f"큐 프로그램: {CUE_APPS[self.cue_app.get()]}", f"Cue app: {CUE_APPS[self.cue_app.get()]}"))
 
     def toggle_qlab(self):
         """QLab 연동 켜기/끄기 (연동 중에도 가능)"""
@@ -3747,18 +3855,19 @@ class App:
                 save_settings(cfg0)
                 if self.cue_app.get() == "winqlab":
                     br.qlab = WinQlabLink(on_playing=br.on_qlab_playing)
-                    self.write("GoPause 연동 켜짐 → 버튼을 누르면 GoPause 창이 앞으로 오고 키(Space·Esc·↑↓·P)가 전달됩니다")
+                    self.write(tr("GoPause 연동 켜짐 → 버튼을 누르면 GoPause 창이 앞으로 오고 키(Space·Esc·↑↓·P)가 전달됩니다", "GoPause link turned on → the buttons bring GoPause to the front and send keys (Space, Esc, ↑↓, P)"))
                 else:
                     br.qlab = MultiPlayLink(port=port, on_playing=br.on_qlab_playing)
-                    self.write(f"MultiPlay 연동 켜짐 → 이 PC의 MultiPlay (OSC 포트 {port})")
-                    self.write(f"[안내] MultiPlay에서 Production Properties > Network > Control > OSC Control 의 "
-                               f"포트를 {port}로 넣고 Active를 켜야 버튼이 먹힙니다.")
+                    self.write(tr(f"MultiPlay 연동 켜짐 → 이 PC의 MultiPlay (OSC 포트 {port})", f"MultiPlay link turned on → MultiPlay on this PC (OSC port {port})"))
+                    self.write(tr(f"[안내] MultiPlay에서 Production Properties > Network > Control > OSC Control 의 "
+                               f"포트를 {port}로 넣고 Active를 켜야 버튼이 먹힙니다.", f"[Info] In MultiPlay, open Production Properties > Network > Control > OSC Control, "
+                               f"set the port to {port} and turn on Active, or the buttons will not work."))
                 br.qlab.raise_front = bool(self.qlab_front.get())
         elif br.qlab is not None:
             br.qlab.close()
             br.qlab = None
             br.led(NOTE_QL_PAUSE, False)
-            self.write("큐 프로그램 연동 꺼짐")
+            self.write(tr("큐 프로그램 연동 꺼짐", "Cue app link off"))
         cfg = load_settings()
         cfg["qlab"] = bool(self.qlab_on.get())
         save_settings(cfg)
@@ -3773,12 +3882,12 @@ class App:
         name = self.dev.get()
         ip = self.ip.get().strip()
         if not name:
-            self.write("컨트롤러를 선택하세요.")
+            self.write(tr("컨트롤러를 선택하세요.", "Choose a controller."))
             return
         if not ip:
-            self.write("X18 IP를 입력하세요.")
+            self.write(tr("X18 IP를 입력하세요.", "Enter the X18 IP."))
             return
-        if name == BT_LABEL:
+        if name == str(BT_LABEL):
             self.start_ble(ip)
             return
         try:
@@ -3790,30 +3899,30 @@ class App:
             self.bridge = Bridge(osc, self.out)
             self.inp = mido.open_input(name, callback=self.on_midi)
         except Exception as e:
-            self.write(f"시작 실패: {e}")
+            self.write(tr(f"시작 실패: {e}", f"Could not start: {e}"))
             self.stop()
             return
         save_settings({"ip": ip, "device": name, "qlab": bool(self.qlab_on.get()),
                        "qlab_front": bool(self.qlab_front.get())})
         self.toggle_qlab()
-        self.write(f"연동 시작: {name} → X18 {ip}")
+        self.write(tr(f"연동 시작: {name} → X18 {ip}", f"Link started: {name} → X18 {ip}"))
         if IS_MAC or IS_WIN:
             try:
                 import bleak  # noqa: F401
                 self.probe = BatteryProbe()
-                self.write("배터리 확인: 블루투스로 2분마다 잔량을 읽습니다 (SMC-Mixer BT가 켜져 있어야 함)")
+                self.write(tr("배터리 확인: 블루투스로 2분마다 잔량을 읽습니다 (SMC-Mixer BT가 켜져 있어야 함)", "Battery check: reading the level over Bluetooth every 2 minutes (SMC-Mixer BT must be on)"))
             except Exception:
-                self._batt_note = "블루투스 부품 없음"
+                self._batt_note = tr("블루투스 부품 없음", "no Bluetooth part")
         if self.out:
-            self.write(f"SMC-Mixer로 보내는 신호(LED용) 연결됨: {out_name}")
+            self.write(tr(f"SMC-Mixer로 보내는 신호(LED용) 연결됨: {out_name}", f"Output to the SMC-Mixer (for its lights) connected: {out_name}"))
         else:
-            self.write(f"⚠ SMC-Mixer로 보내는 신호(LED용) 포트를 찾지 못함 — 출력 목록: {mido.get_output_names()}")
+            self.write(tr(f"⚠ SMC-Mixer로 보내는 신호(LED용) 포트를 찾지 못함 — 출력 목록: {mido.get_output_names()}", f"⚠ No output port to the SMC-Mixer (for its lights) — available outputs: {mido.get_output_names()}"))
         self.sync_later()
         self.set_running(ip, "USB")
 
     def set_running(self, ip, how):
         self._front = None
-        self.btn.configure(text="■   연동 중지", bg=C["red"], fg="#ffffff")
+        self.btn.configure(text=tr("■   연동 중지", "■   Stop link"), bg=C["red"], fg="#ffffff")
         self.set_state("run", f"{how}  →  X18 {ip}")
         self.dev.configure(state="disabled")
         self.ip.configure(state="disabled")
@@ -3821,14 +3930,14 @@ class App:
     def start_ble(self, ip):
         if not ensure_bleak(self.root):
             return
-        self.btn.configure(text="블루투스 연결 중…", state="disabled")
-        self.set_state("busy", "SMC-Mixer 찾는 중")
-        self.write("블루투스: SMC-Mixer의 BT 버튼이 깜박이는지 확인하세요")
+        self.btn.configure(text=tr("블루투스 연결 중…", "Connecting over Bluetooth…"), state="disabled")
+        self.set_state("busy", tr("SMC-Mixer 찾는 중", "looking for SMC-Mixer"))
+        self.write(tr("블루투스: SMC-Mixer의 BT 버튼이 깜박이는지 확인하세요", "Bluetooth: check that the BT button on the SMC-Mixer is blinking"))
         self.root.update()
         try:
             self.inp = BleLink(self.on_midi)
         except Exception as e:
-            self.write(f"블루투스 시작 실패: {e}")
+            self.write(tr(f"블루투스 시작 실패: {e}", f"Bluetooth could not start: {e}"))
             self.btn.configure(state="normal")
             self.stop()
             return
@@ -3843,21 +3952,22 @@ class App:
             return
         self.btn.configure(state="normal")
         if link.error:
-            self.write(f"블루투스 연결 실패: {link.error}")
+            self.write(tr(f"블루투스 연결 실패: {link.error}", f"Bluetooth connection failed: {link.error}"))
             if "DENIED" in str(link.error) or "privacy" in str(link.error).lower():
-                self.write("⚠ 맥이 이 앱의 블루투스 사용을 막고 있습니다 → 시스템 설정 > 개인정보 보호 및 보안 > "
-                           "Bluetooth에서 'SMC-X18'을 켠 뒤 앱을 다시 열어 주세요.")
+                self.write(tr("⚠ 맥이 이 앱의 블루투스 사용을 막고 있습니다 → 시스템 설정 > 개인정보 보호 및 보안 > "
+                           "Bluetooth에서 'SMC-X18'을 켠 뒤 앱을 다시 열어 주세요.", "⚠ macOS is blocking Bluetooth for this app → System Settings > Privacy & Security > "
+                           "Bluetooth, turn on 'SMC-X18', then reopen the app."))
             self.stop()
             return
         self.out = None
         self.osc = self.make_osc(ip)
         self.bridge = Bridge(self.osc, link)
-        save_settings({"ip": ip, "device": BT_LABEL, "qlab": bool(self.qlab_on.get()),
+        save_settings({"ip": ip, "device": str(BT_LABEL), "qlab": bool(self.qlab_on.get()),
                        "qlab_front": bool(self.qlab_front.get())})
         self.toggle_qlab()
-        self.write(f"연동 시작: {link.name} (블루투스) → X18 {ip}")
+        self.write(tr(f"연동 시작: {link.name} (블루투스) → X18 {ip}", f"Link started: {link.name} (Bluetooth) → X18 {ip}"))
         self.sync_later()
-        self.set_running(ip, "블루투스")
+        self.set_running(ip, tr("블루투스", "Bluetooth"))
 
     def sync_later(self):
         import threading
@@ -3870,7 +3980,7 @@ class App:
                 if self.fake and getattr(self, "osc", None) and self.osc.real_ok:
                     self.seed_fake()
             except Exception as e:
-                print(f"상태 동기화 오류: {e}")
+                print(tr(f"상태 동기화 오류: {e}", f"State sync error: {e}"))
         threading.Thread(target=run, daemon=True).start()
 
     def on_midi(self, msg):
@@ -3879,7 +3989,7 @@ class App:
         try:
             self.bridge.handle(msg)
         except Exception as e:
-            LOG.put(f"오류: {e}")
+            LOG.put(tr(f"오류: {e}", f"Error: {e}"))
 
     def stop(self):
         if getattr(self, "probe", None) is not None:
@@ -3893,14 +4003,14 @@ class App:
             except Exception:
                 pass
         if self.inp:
-            self.write("연동 중지")
+            self.write(tr("연동 중지", "Link stopped"))
         if getattr(self, "osc", None):
             self.osc.close()
             self.osc = None
         if self.bridge is not None and self.bridge.qlab is not None:
             self.bridge.qlab.close()
         self.inp = self.out = self.bridge = None
-        self.btn.configure(text="▶   연동 시작", bg=C["accent"], fg=C["accent_ink"], state="normal")
+        self.btn.configure(text=tr("▶   연동 시작", "▶   Start link"), bg=C["accent"], fg=C["accent_ink"], state="normal")
         self.set_state("idle")
         self.dev.configure(state="readonly")
         self.ip.configure(state="normal")
@@ -3922,4 +4032,4 @@ if __name__ == "__main__":
         App(root)
         root.mainloop()
     except Exception:
-        fatal("실행 중 오류가 발생했습니다.\n\n" + traceback.format_exc())
+        fatal(tr("실행 중 오류가 발생했습니다.\n\n", "An error occurred while the app was running.\n\n") + traceback.format_exc())

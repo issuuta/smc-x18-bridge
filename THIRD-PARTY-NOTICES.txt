@@ -8,9 +8,9 @@ This application bundles the following third-party software.
 - python-osc 1.10.3 (Windows·Mac): Unlicense (public domain)
 - bleak 3.0.2 (Windows·Mac): MIT
 - winrt-runtime, winrt-Windows.* (Windows): MIT
-- typing_extensions 4.16.0 (Windows): PSF-2.0
+- typing_extensions 4.16.0 (Windows·Mac): PSF-2.0
 - PyInstaller bootloader 6.22.3 (Windows·Mac): GPL-2.0-or-later with bootloader exception
-- Python 3.11 (Windows·Mac): PSF-2.0
+- Python 3.11 (Windows), 3.12 (Mac): PSF-2.0
 - Tcl/Tk 8.6 (Windows·Mac): TCL
 - OpenSSL 3 (Windows·Mac): Apache-2.0
 - libffi (Windows·Mac): MIT
@@ -18,7 +18,7 @@ This application bundles the following third-party software.
 - bzip2 (Windows·Mac): bzip2-1.0.6
 - zlib (Windows·Mac): Zlib
 - XZ Utils / liblzma (Windows·Mac): 0BSD
-- PyObjC (Mac): MIT
+- PyObjC 13.1 (Mac): MIT
 - Microsoft Visual C++ runtime, Universal CRT (Windows): Microsoft redistributable terms
 
 ==============================================================================
@@ -152,7 +152,7 @@ MIT License
     SOFTWARE
 
 ==============================================================================
-typing_extensions 4.16.0 (Windows) — PSF-2.0
+typing_extensions 4.16.0 (Windows·Mac) — PSF-2.0
 ==============================================================================
 A. HISTORY OF THE SOFTWARE
 ==========================
@@ -1087,7 +1087,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-Python 3.11 (Windows·Mac) — PSF-2.0
+Python 3.11 (Windows), 3.12 (Mac) — PSF-2.0
 ==============================================================================
 A. HISTORY OF THE SOFTWARE
 ==========================
@@ -1730,7 +1730,7 @@ NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ==============================================================================
-PyObjC (Mac) — MIT
+PyObjC 13.1 (Mac) — MIT
 ==============================================================================
 Copyright (c) Ronald Oussoren and the PyObjC contributors
 

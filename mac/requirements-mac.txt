@@ -1,0 +1,11 @@
+# macOS 빌드 의존성 — 윈도우판과 같은 버전으로 고정
+mido==1.3.3
+python-rtmidi==1.5.8
+python-osc==1.10.3
+bleak==3.0.2
+pyobjc-core==13.1
+pyobjc-framework-Cocoa==13.1
+pyobjc-framework-Quartz==13.1
+pyobjc-framework-CoreBluetooth==13.1
+pyobjc-framework-ApplicationServices==13.1
+pyinstaller==6.22.3
