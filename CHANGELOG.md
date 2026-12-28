@@ -1,5 +1,15 @@
 # 변경 기록 · Changelog
 
+## 2.0.0 (Windows · Mac 베타 beta)
+
+- 이름을 **이슈타 믹서**로 바꿨습니다. 예전 설정은 그대로 이어집니다.
+- Midas MR18과 Behringer X32를 조작할 수 있습니다. 실제 MR18과 X32로는 아직 확인하지 못했습니다.
+- 윈도우용도 믹서의 값을 다 읽기 전에는 페이더를 보내지 않습니다. 맥용에는 1.9.0부터 있던 동작입니다.
+- 화면 안내 말투를 다듬었습니다.
+- The app is now called **Issuuta Mixer**. Existing settings carry over.
+- Works with the Midas MR18 and Behringer X32. Not checked on a real MR18 or X32 yet.
+- The Windows app now also waits until it has read the mixer before sending fader moves, as the Mac app has since 1.9.0.
+
 ## Mac 1.9.0 베타 · beta
 
 - 가상 맥에서만 시험했습니다. 실제 XR18, 컨트롤러, QLab으로는 아직 시험하지 못했습니다.

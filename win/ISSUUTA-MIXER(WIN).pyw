@@ -1,13 +1,13 @@
 """
-XR18-MIDI-MIXER(WIN)  (Windows판)
-M-VAVE SMC-Mixer  ->  Behringer X18 / XR18 디지털 믹서 원격 조작
+이슈타 믹서 (Issuuta Mixer)  — Windows판
+M-VAVE SMC-Mixer  ->  Behringer XR18·X18, Midas MR18, Behringer X32(M32) 디지털 믹서 원격 조작
 
 실행: exe 또는 이 파일(.pyw) 더블클릭
       (Python 3.11 이상, 첫 실행 시 필요한 부품을 자동 설치)
-연결: SMC-Mixer = USB 케이블 또는 블루투스 / X18 = Wi-Fi(기본 IP 192.168.1.1)
+연결: SMC-Mixer = USB 케이블 또는 블루투스 / 믹서 = Wi-Fi(기본 IP 192.168.1.1)
 
 조작 (SMC-Mixer DAW 모드)
-    페이더 1~5   현재 뱅크 채널 볼륨 (뱅크1: CH1~5, 뱅크2: CH6~10, 뱅크3: CH11~15, 뱅크4: CH16)
+    페이더 1~5   현재 뱅크 채널 볼륨 (뱅크1: CH1~5, 뱅크2: CH6~10, 뱅크3: CH11~15, 뱅크4: CH16 / X32는 32채널, 뱅크 7개)
     페이더 6·7·8 AUX(스테레오 Aux 입력) · FX1 리턴(리버브) · Main LR  — 뱅크와 상관없이 고정
     노브 1~5     채널 게인(마이크 프리앰프, 한 칸 0.5dB)   / 노브 6  AUX(MR) 게인(입력 17·18)  / 노브 7·8  FX1(Effect)·Main LR 볼륨(한 칸 0.5dB)
     M 1~5        채널 뮤트                                 / M 6~8     AUX·FX1·Main 뮤트
@@ -22,7 +22,7 @@ M-VAVE SMC-Mixer  ->  Behringer X18 / XR18 디지털 믹서 원격 조작
 부가 기능
     새 버전 알림 켤 때 공개 저장소의 최신 릴리스를 확인해 새 버전이 있을 때만 한 줄 표시 (받기는 직접 누를 때만)
     튐 방지      페이더 위치가 실제 볼륨과 다르면 실제 위치에 맞출 때까지 반영하지 않음
-    가상 X18     믹서 없이 테스트 / 연결 중에는 미러 화면 (체크박스로 언제든 켜고 끔)
+    가상 믹서    믹서 없이 테스트 / 연결 중에는 미러 화면 (체크박스로 언제든 켜고 끔)
     배터리       블루투스 연결 시 직접, USB 연결 시 블루투스로 2분마다 잠깐 읽어서 잔량 표시 (기기가 지원할 때)
 """
 import json
@@ -108,7 +108,7 @@ def fatal(msg):
     try:
         r = tk.Tk()
         r.withdraw()
-        messagebox.showerror(tr("SMC-X18 연동 오류", "SMC-X18 Bridge error"), msg[-1500:])
+        messagebox.showerror(tr("이슈타 믹서 오류", "Issuuta Mixer error"), msg[-1500:])
         r.destroy()
     except Exception:
         pass
@@ -214,9 +214,9 @@ def ensure_packages():
     r = tk.Tk()
     r.withdraw()
     ok = messagebox.askyesno(
-        tr("SMC-X18 연동", "SMC-X18 Bridge"),
+        tr("이슈타 믹서", "Issuuta Mixer"),
         tr("처음 실행에 필요한 부품(mido, python-rtmidi, python-osc)을 설치합니다.\n"
-        "인터넷 연결이 필요하며 30초~1분 정도 걸립니다.\n\n설치할까요?\n\n(확인된 원인: ", "The parts needed for the first run (mido, python-rtmidi, python-osc) will be installed.\n"
+        "인터넷 연결이 필요하며 30초~1분 정도 걸립니다.\n\n설치하시겠습니까?\n\n(확인된 원인: ", "The parts needed for the first run (mido, python-rtmidi, python-osc) will be installed.\n"
         "This needs an internet connection and takes about 30 seconds to 1 minute.\n\nInstall now?\n\n(Detected cause: ") + IMPORT_ERR + ")")
     if not ok:
         r.destroy()
@@ -241,10 +241,29 @@ try:
     from pythonosc.udp_client import SimpleUDPClient
     import rtmidi  # noqa: F401
 except Exception:
-    fatal(tr("부품을 불러오지 못했습니다. 프로그램을 한 번 더 실행해 보세요.\n\n", "Could not load the required parts. Please start the app once more.\n\n") + traceback.format_exc())
+    fatal(tr("부품을 불러오지 못했습니다. 프로그램을 한 번 더 실행해 보십시오.\n\n", "Could not load the required parts. Please start the app once more.\n\n") + traceback.format_exc())
 
-X18_PORT = 10024
-NUM_CH = 16
+X18_PORT, X32_PORT = 10024, 10023
+NUM_CH = 16            # 화면에 한 번에 보이는 채널 수
+MAX_CH = 32
+
+
+class Model:
+    """믹서 기종마다 다른 점. 앱 안에서는 X AIR(XR18·MR18) 주소를 그대로 쓰고, X32는 X32Link가 보내기 직전에 옮긴다."""
+
+    def __init__(self, kind, name, n, aux_gain, aux_solo, fx_solo):
+        self.kind, self.name, self.n = kind, name, n
+        self.banks = [(a, min(a + 4, n)) for a in range(1, n + 1, 5)]     # 5채널씩
+        self.aux_gain, self.aux_solo, self.fx_solo = aux_gain, aux_solo, fx_solo
+
+    def first_shown(self, bank):
+        """화면에 보일 16채널의 첫 번호: 뱅크 3개(15채널)마다 넘어간다"""
+        return max(1, min(bank // 3 * 15 + 1, self.n - NUM_CH + 1))
+
+
+XAIR = Model("xair", "XR18", 16, ("/headamp/17/gain", "/headamp/18/gain"), "17", "18")       # XR18·X18·MR18: AUX = 입력 17·18
+X32 = Model("x32", "X32", 32, ("/rtn/aux/preamp/trim",), "33", "41")                        # X32·M32: AUX = AUX IN 1·2 (디지털 트림)
+MODELS = {"xair": XAIR, "x32": X32}
 
 # Mackie Control 노트 번호
 NOTE_MUTE = range(16, 24)
@@ -262,8 +281,11 @@ def find_port(names, keyword):
     return None
 
 
+PORTS = (X18_PORT, X32_PORT)
+
+
 def find_x18(timeout=1.5):
-    """같은 네트워크(랜선·와이파이)에 있는 X18/XR18을 찾는다 → [(ip, 이름, 모델)]
+    """같은 네트워크(랜선·와이파이)에 있는 믹서를 찾는다 → [(ip, 이름, 모델, 기종)]  (XR18·MR18은 10024, X32·M32는 10023번 포트)
     X-AIR Edit과 같은 방식: 모든 네트워크 어댑터로 '/xinfo'를 방송하고 답한 믹서의 주소를 받는다."""
     import socket
     import time as _t
@@ -289,7 +311,8 @@ def find_x18(timeout=1.5):
                 targets.append(ip.rsplit(".", 1)[0] + ".255")
             for t in targets:
                 try:
-                    sk.sendto(dgram, (t, X18_PORT))
+                    for port in PORTS:
+                        sk.sendto(dgram, (t, port))
                 except Exception:
                     pass
             if ip != "0.0.0.0":
@@ -297,7 +320,8 @@ def find_x18(timeout=1.5):
                 base = ip.rsplit(".", 1)[0]
                 for n in range(1, 255):
                     try:
-                        sk.sendto(dgram, (f"{base}.{n}", X18_PORT))
+                        for port in PORTS:
+                            sk.sendto(dgram, (f"{base}.{n}", port))
                     except Exception:
                         pass
             socks.append(sk)
@@ -318,7 +342,7 @@ def find_x18(timeout=1.5):
                 continue
             if m.address == "/xinfo":
                 pr = list(m.params) + ["", "", ""]
-                found[addr[0]] = (addr[0], str(pr[1]), str(pr[2]))
+                found[addr[0]] = (addr[0], str(pr[1]), str(pr[2]), "x32" if addr[1] == X32_PORT else "xair")
         _t.sleep(0.03)
     for sk in socks:
         try:
@@ -329,7 +353,8 @@ def find_x18(timeout=1.5):
 
 
 class OscLink:
-    """X18과 OSC 송수신 (같은 소켓으로 보내고 응답도 받음)"""
+    """XR18·MR18(X AIR 계열)과 OSC 송수신 (같은 소켓으로 보내고 응답도 받음)"""
+    model = XAIR
 
     def __init__(self, ip, port=X18_PORT):
         import socket
@@ -351,7 +376,7 @@ class OscLink:
         with self.lock:
             self.sock.sendto(self._build(address, value), self.addr)
 
-    def query(self, address, timeout=0.3):
+    def query(self, address, timeout=0.3, index=0):
         """값 요청 -> 응답 값(없으면 None)"""
         from pythonosc.osc_message import OscMessage
         import time as _t
@@ -366,8 +391,8 @@ class OscLink:
                         m = OscMessage(data)
                     except Exception:
                         continue
-                    if m.address == address and m.params:
-                        return m.params[0]
+                    if m.address == address and len(m.params) > index:
+                        return m.params[index]
             except Exception:
                 return None
             finally:
@@ -381,48 +406,171 @@ class OscLink:
             pass
 
 
-class TeeOsc:
-    """실제 X18로 보내면서, 가상 X18 화면이 켜져 있으면 거기에도 똑같이 보냄"""
+    def prepare(self):
+        """연결된 뒤 한 번: 기종마다 미리 읽어 둘 것 (X AIR 계열은 없음)"""
 
-    def __init__(self, real):
-        self.real = real
+    def shown(self, address):
+        """기록 칸에 보여 줄 실제 주소"""
+        return address
+
+
+class X32Link(OscLink):
+    """X32·M32와 OSC 송수신. X AIR 주소로 들어온 명령을 X32 주소로 옮긴다.
+      Main LR → /main/st, AUX → AUX IN 1·2, FX1 리턴 → FX RTN 1·2(왼쪽·오른쪽),
+      리버브 보내기 → FX1에 연결된 버스(보통 13), 채널 게인 → 그 채널에 연결된 프리앰프(없으면 디지털 트림)"""
+    model = X32
+    PAIRS = {"/lr/mix": ("/main/st/mix",), "/rtn/aux/mix": ("/auxin/01/mix", "/auxin/02/mix"), "/rtn/1/mix": ("/fxrtn/01/mix", "/fxrtn/02/mix"),
+             "/rtn/aux/preamp/trim": ("/auxin/01/preamp/trim", "/auxin/02/preamp/trim"),
+             "/-stat/solosw/33": ("/-stat/solosw/33", "/-stat/solosw/34"), "/-stat/solosw/41": ("/-stat/solosw/41", "/-stat/solosw/42")}
+
+    def __init__(self, ip, port=X32_PORT):
+        super().__init__(ip, port)
+        self.fx_bus = None         # FX1에 신호를 보내는 버스 번호 (버스로 연결돼 있지 않으면 None)
+        self.ha = {}               # 채널 → 프리앰프 번호 (None = 프리앰프 없음 → 디지털 트림). 못 읽은 채널은 없음
+        self._ha_t = {}
+
+    def prepare(self):
+        v = super().query("/fx/1/source/l")
+        self.fx_bus = int(v) if v is not None and 1 <= int(v) <= 16 else None
+        self.ha = {}
+        for c in range(1, X32.n + 1):
+            self.read_ha(c)
+
+    def read_ha(self, c, timeout=0.3):
+        """채널의 게인이 어느 프리앰프인지 읽는다. 바뀌었으면 True (믹서에서 입력 연결을 바꾼 경우)"""
+        import time as _t
+        v = super().query(f"/-ha/{c - 1:02d}/index", timeout)
+        if v is None:
+            return False
+        old = self.ha.get(c, "?")
+        self.ha[c] = int(v) if 0 <= int(v) <= 127 else None
+        self._ha_t[c] = _t.monotonic()
+        return old != self.ha[c]
+
+    def check_ha(self, c):
+        """노브를 돌릴 때: 마지막으로 읽은 지 1초가 넘었으면 다시 확인 (다른 채널의 게인을 바꾸지 않게)"""
+        import time as _t
+        return _t.monotonic() - self._ha_t.get(c, -9) > 1 and self.read_ha(c, 0.15)
+
+    def addrs(self, address):
+        """X AIR 주소 → 실제 X32 주소들 (없으면 빈 목록)"""
+        fx = f"/{FX_BUS}/level"
+        if address.endswith(fx):
+            if not self.fx_bus:
+                return []
+            return [a + f"/{self.fx_bus:02d}/level" for a in self.addrs(address[:-len(fx)])]
+        if address.startswith("/headamp/"):
+            c = int(address.split("/")[2])
+            if c not in self.ha:
+                return []
+            h = self.ha[c]
+            return [f"/ch/{c:02d}/preamp/trim" if h is None else f"/headamp/{h:03d}/gain"]
+        for k, v in self.PAIRS.items():
+            if address == k or address.startswith(k + "/"):
+                return [a + address[len(k):] for a in v]
+        return [address]
+
+    def send_message(self, address, value):
+        fx = address.endswith(f"/{FX_BUS}/level")
+        for a in self.addrs(address):
+            if fx and value > 0:
+                super().send_message(a[:-len("level")] + "on", 1)      # X32는 보내기마다 켜기 스위치가 따로 있다
+            super().send_message(a, value)
+
+    def query(self, address, timeout=0.3, index=0):
+        a = self.addrs(address)
+        if not a:
+            return None
+        v = super().query(a[0], timeout, index)
+        if v and address.endswith(f"/{FX_BUS}/level") and super().query(a[0][:-len("level")] + "on", timeout) == 0:
+            return 0.0             # 보내기가 꺼져 있으면 소리는 가지 않는다
+        return v
+
+    def shown(self, address):
+        return " · ".join(self.addrs(address)) or address
+
+
+class TeeOsc:
+    """실제 믹서로 보내면서, 페이더 화면(가상 믹서)에도 똑같이 보냄. kind: auto(답하는 기종) · xair · x32"""
+
+    def __init__(self, ip, kind="auto"):
+        self.links = {"xair": OscLink(ip), "x32": X32Link(ip)}
+        self.kind = kind if kind in ("xair", "x32") else "auto"
+        self.real = self.links["x32" if kind == "x32" else "xair"]
+        self.name = ""           # 답한 믹서의 모델 이름 (XR18 · MR18 · X32 …)
         self.fake = None
         self.real_ok = None      # None = 아직 확인 전
 
     found_ip = None      # 자동으로 찾아 바꾼 믹서 주소 (App이 IP 칸에 반영)
 
+    @property
+    def model(self):
+        return self.real.model
+
+    @property
+    def trim_ch(self):
+        """게인 대신 디지털 트림(±18 dB)을 쓰는 채널 (X32에서 프리앰프에 연결되지 않은 채널)"""
+        return {c for c, h in getattr(self.real, "ha", {}).items() if h is None} if self.real_ok else set()
+
+    @property
+    def fx_ok(self):
+        return not self.real_ok or getattr(self.real, "fx_bus", 7) is not None
+
+    def shown(self, address):
+        return self.real.shown(address)
+
+    def kinds(self):
+        return ("xair", "x32") if self.kind == "auto" else (self.kind,)
+
+    def ask(self, timeout):
+        """적어 둔 주소에서 답하는 기종이 있으면 그 기종으로 정한다"""
+        for k in self.kinds():
+            if self.links[k].query("/lr/mix/on", timeout=timeout) is not None:
+                self.real = self.links[k]
+                return True
+        return False
+
     def probe(self):
-        self.real_ok = self.real.query("/lr/mix/on", timeout=0.6) is not None
-        if not self.real_ok:
-            # 적어 둔 IP에서 답이 없으면 네트워크에서 믹서를 직접 찾는다 (와이파이 ↔ 랜선 전환 시 IP가 바뀜)
-            print(tr(f"{self.real.addr[0]} 에서 믹서 응답이 없어 네트워크에서 X18/XR18을 찾는 중...", f"No answer from a mixer at {self.real.addr[0]}. Searching the network for an X18/XR18..."))
-            try:
-                mixers = find_x18()
-            except Exception as e:
-                mixers = []
-                print(tr(f"(믹서 찾기 실패: {e})", f"(Mixer search failed: {e})"))
-            if mixers:
-                ip, name, model = mixers[0]
-                if len(mixers) > 1:
-                    print(tr("믹서가 여러 대 보입니다: ", "More than one mixer found: ") + ", ".join(f"{m[0]} {m[1]}" for m in mixers) + tr(" → 첫 번째 사용", " → using the first one"))
-                self.real.addr = (ip, self.real.addr[1])
-                self.real_ok = self.real.query("/lr/mix/on", timeout=0.8) is not None
-                if self.real_ok:
-                    self.found_ip = ip
-                    print(tr(f"믹서를 찾았습니다 ✔ {model} {name} — IP {ip} (IP 칸을 이 주소로 바꿨습니다)", f"Mixer found ✔ {model} {name} — IP {ip} (the IP box now shows this address)"))
-            else:
-                import socket as _s
-                try:
-                    mine = [i for i in _s.gethostbyname_ex(_s.gethostname())[2] if not i.startswith("127.")]
-                except Exception:
-                    mine = []
-                print(tr("네트워크에서 믹서를 찾지 못했습니다. 이 PC의 주소: ", "No mixer found on the network. This PC's address: ") + (", ".join(mine) or tr("없음", "none")))
-                print(tr("  → X-AIR Edit의 Setup > Connection 에 보이는 믹서 IP를 왼쪽 'X18 IP' 칸에 직접 넣어 보세요.", "  → Find the mixer IP in X-AIR Edit under Setup > Connection and type it into the 'X18 IP' box on the left."))
-                if any(i.startswith("169.254.") for i in mine):
-                    print(tr("  → 이 PC 주소가 169.254.x.x 입니다: 랜선에 주소를 나눠 주는 장치(공유기)가 없다는 뜻입니다. "
-                          "믹서와 PC를 랜선으로 직접 연결했다면 X-AIR Edit > Setup > LAN 에서 LAN Mode를 'DHCP Server'로 바꾸세요.", "  → This PC's address is 169.254.x.x, which means nothing on the cable is handing out addresses (no router). "
-                          "If the mixer is wired directly to the PC, set LAN Mode to 'DHCP Server' in X-AIR Edit > Setup > LAN."))
+        self.real_ok = self._probe()
+        if self.real_ok:
+            self.name = str(OscLink.query(self.real, "/xinfo", 0.3, 2) or self.model.name)
+            self.real.prepare()
         return self.real_ok
+
+    def _probe(self):
+        if self.ask(0.6):
+            return True
+        ok = self.real_ok = False
+        # 적어 둔 IP에서 답이 없으면 네트워크에서 믹서를 직접 찾는다 (와이파이 ↔ 랜선 전환 시 IP가 바뀜)
+        print(tr(f"{self.real.addr[0]} 에서 믹서 응답이 없어 네트워크에서 믹서를 찾는 중...", f"No answer from a mixer at {self.real.addr[0]}. Searching the network for a mixer..."))
+        try:
+            mixers = [m for m in find_x18() if m[3] in self.kinds()]
+        except Exception as e:
+            mixers = []
+            print(tr(f"(믹서 찾기 실패: {e})", f"(Mixer search failed: {e})"))
+        if mixers:
+            ip, name, model, _kind = mixers[0]
+            if len(mixers) > 1:
+                print(tr("믹서가 여러 대 보입니다: ", "More than one mixer found: ") + ", ".join(f"{m[0]} {m[2]} {m[1]}" for m in mixers) + tr(" → 첫 번째 사용", " → using the first one"))
+            for k in self.links.values():
+                k.addr = (ip, k.addr[1])
+            ok = self.ask(0.8)
+            if ok:
+                self.found_ip = ip
+                print(tr(f"믹서를 찾았습니다 ✔ {model} {name} — IP {ip} (IP 칸을 이 주소로 바꿨습니다)", f"Mixer found ✔ {model} {name} — IP {ip} (the IP box now shows this address)"))
+        else:
+            import socket as _s
+            try:
+                mine = [i for i in _s.gethostbyname_ex(_s.gethostname())[2] if not i.startswith("127.")]
+            except Exception:
+                mine = []
+            print(tr("네트워크에서 믹서를 찾지 못했습니다. 이 PC의 주소: ", "No mixer found on the network. This PC's address: ") + (", ".join(mine) or tr("없음", "none")))
+            print(tr("  → 믹서의 IP를 왼쪽 '믹서 IP' 칸에 직접 넣어 보십시오. IP는 X-AIR Edit의 Setup > Connection, X32는 본체의 SETUP > network 화면에 있습니다.", "  → Type the mixer IP into the 'Mixer IP' box on the left. You can find it in X-AIR Edit under Setup > Connection, or on an X32 under SETUP > network."))
+            if any(i.startswith("169.254.") for i in mine):
+                print(tr("  → 이 PC 주소가 169.254.x.x 입니다: 랜선에 주소를 나눠 주는 장치(공유기)가 없다는 뜻입니다. "
+                      "믹서와 PC를 랜선으로 직접 연결했다면 X-AIR Edit > Setup > LAN 에서 LAN Mode를 'DHCP Server'로 바꾸십시오. (X32는 본체의 SETUP > network 화면에서 이 컴퓨터와 같은 대역의 주소로 맞추십시오)", "  → This PC's address is 169.254.x.x, which means nothing on the cable is handing out addresses (no router). "
+                      "If the mixer is wired directly to the PC, set LAN Mode to 'DHCP Server' in X-AIR Edit > Setup > LAN. (On an X32, set a matching address on the console under SETUP > network)"))
+        return ok
 
     def set_fake(self, port):
         old, self.fake = self.fake, (OscLink("127.0.0.1", port) if port else None)
@@ -448,8 +596,17 @@ class TeeOsc:
             return f.query(address, timeout)
         return None
 
+    def mirror(self, address, value):
+        """페이더 화면에만 반영 (믹서에서 이미 함께 바뀐 값)"""
+        if self.fake:
+            try:
+                self.fake.send_message(address, value)
+            except Exception:
+                pass
+
     def close(self):
-        self.real.close()
+        for k in self.links.values():
+            k.close()
         if self.fake:
             self.fake.close()
 
@@ -607,7 +764,9 @@ class QLabLink:
 #     MultiPlay·이 프로그램)을 띄우지 않는다. 그 모니터에 있으면 다른 모니터(노트북 화면)로 옮긴 뒤 앞으로 가져온다.
 SHOW_WORDS = ("슬라이드 쇼", "SLIDE SHOW", "POWERPOINT", "CANVA", "KEYNOTE", "프레젠테이션", "PRESENTATION",
               "GOOGLE SLIDES", "PREZI", "CHROME", "EDGE", "WHALE", "FIREFOX", "OPERA", "BRAVE")
-CONTROL_WORDS = ("X AIR", "XAIR", "X-AIR", "WINQLAB", "GOPAUSE", "MULTIPLAY", "SMC-X18", "XR18-MIDI")
+MY_TITLES = ("이슈타 믹서", "ISSUUTA MIXER", "ISSUUTA-MIXER", "SMC-X18", "XR18-MIDI")      # 이 앱의 창 제목 (예전 이름도)
+CONTROL_WORDS = ("X AIR", "XAIR", "X-AIR", "M AIR EDIT", "M-AIR", "X32-EDIT", "X32 EDIT", "M32-EDIT", "M32 EDIT",
+                 "WINQLAB", "GOPAUSE", "MULTIPLAY") + MY_TITLES
 _show_warned = [False]
 
 
@@ -749,7 +908,7 @@ def _win_keep_off_show(h):
             if not _show_warned[0]:
                 _show_warned[0] = True
                 print(tr("⚠ 슬라이드 쇼와 같은 화면에 조작 창이 뜰 수 있습니다 (모니터가 1대). "
-                      "공연 때는 송출용 모니터를 따로 연결하세요.", "⚠ With only one monitor, control windows may appear on the same screen as your slide show. "
+                      "공연 때는 송출용 모니터를 따로 연결하십시오.", "⚠ With only one monitor, control windows may appear on the same screen as your slide show. "
                       "For a show, connect a separate monitor for the audience."))
             return False
         mons.sort(key=lambda m: not m[3])                    # 주 모니터(노트북 화면) 우선
@@ -812,7 +971,7 @@ def win_force_front(h, tries=6):
         return False
 
 
-def win_find(keys, exclude=("SMC-X18", "XR18-MIDI"), prefer_full=False):
+def win_find(keys, exclude=MY_TITLES, prefer_full=False):
     """제목에 keys 중 하나가 들어간 창 (앞에 적힌 낱말 우선, prefer_full이면 전체 화면 창 우선)"""
     try:
         ctypes, wintypes, u = _w32()
@@ -1130,22 +1289,29 @@ class SysVolume:
 
 class Bridge:
     """페이더 1~5 = 현재 뱅크 채널, 6 = AUX, 7 = FX1 리턴, 8 = Main LR (6~8 고정)."""
-    BANKS = [(1, 5), (6, 10), (11, 15), (16, 16)]   # 5채널씩 4개 뱅크
     CH_STRIPS = 5                                   # 채널을 맡는 스트립 수 (0~4)
-    # 고정 스트립: X-AIR Edit의 AUX(스테레오 Aux 입력), FX1 리턴(리버브), Main LR
-    FIXED = {5: ("AUX", "/rtn/aux/mix", "17"), 6: ("FX1", "/rtn/1/mix", "18"), 7: ("Main LR", "/lr/mix", None)}
+    # 고정 스트립: AUX(스테레오 Aux 입력), FX1 리턴(리버브), Main LR — set_model에서 기종에 맞게 정함
+    on_model = None         # 기종이 정해지면 화면에 알려 줌 (App이 넣음)
+
+    def set_model(self, m):
+        self.m, self.BANKS = m, m.banks
+        self.FIXED = {5: ("AUX", "/rtn/aux/mix", m.aux_solo), 6: ("FX1", "/rtn/1/mix", m.fx_solo), 7: ("Main LR", "/lr/mix", None)}
+        self.bank = min(self.bank, len(m.banks) - 1)
+        if self.on_model:
+            self.on_model(m)
 
     def __init__(self, osc, midi_out):
         self.osc = osc
         self.out = midi_out
         self.bank = 0
-        self.mute = [False] * NUM_CH          # True = 뮤트됨
-        self.solo = [False] * NUM_CH
-        self.gain = [None] * NUM_CH           # 0~1 (None = 아직 모름)
+        self.set_model(getattr(osc, "model", XAIR))
+        self.mute = [False] * MAX_CH          # True = 뮤트됨
+        self.solo = [False] * MAX_CH
+        self.gain = [None] * MAX_CH           # 0~1 (None = 아직 모름)
         self.lr_mute = False
         self.lr_bal = 0.5
-        self.fx_level = [None] * NUM_CH       # FX1 보내기 양 (0 = 꺼짐)
-        self.fx_saved = [FX_DEFAULT] * NUM_CH
+        self.fx_level = [None] * MAX_CH       # FX1 보내기 양 (0 = 꺼짐)
+        self.fx_saved = [FX_DEFAULT] * MAX_CH
         self.fx_rtn_on = True                 # FX1 리턴(리버브 전체) 켜짐
         self.fx_snapshot = []                 # 전체 끌 때 켜져 있던 채널 기억
         # AUX · FX1 리턴 (고정 스트립 6·7)
@@ -1161,11 +1327,12 @@ class Bridge:
         self.fxr_bal = 0.5
         self.fxr_solo = False
         # 튐 방지(소프트 테이크오버)
-        self.fader = [None] * NUM_CH          # 믹서의 실제 페이더 값
+        self.fader = [None] * MAX_CH          # 믹서의 실제 페이더 값
         self.lr_fader = None
         self.phys = [None] * 8                # SMC-Mixer 페이더의 실제 손 위치
         self.picked = [True] * 8              # True = 페이더가 실제 값을 잡아서 따라가는 중
         self.waiting = set()
+        self.ready = False                    # 믹서의 현재 상태를 읽은 뒤에 True (그 전에는 페이더를 반영하지 않음)
         self.fine = False                     # 정밀 모드 (페이더 움직임 1/4만 반영)
         self.qlab = None                      # QLabLink (연동 켜졌을 때)
         self.want_front = None                # "qlab" / "mixer" / "app": 화면 자동 전환용 (마지막 요청)
@@ -1173,21 +1340,29 @@ class Bridge:
 
     def sync(self):
         """믹서의 현재 뮤트·솔로·게인 상태를 읽어 옴"""
+        self.ready = False
+        try:
+            self._sync()
+        finally:
+            self.ready = True
+
+    def _sync(self):
         if not hasattr(self.osc, "query"):
             return
         print(tr("믹서 현재 상태 읽는 중...", "Reading the current state of the mixer..."))
         if hasattr(self.osc, "probe"):
             if self.osc.probe():
-                print(tr("실제 X18 응답 확인 ✔", "Mixer is answering ✔"))
+                print(tr("실제 믹서 응답 확인 ✔", "Mixer is answering ✔") + f" ({self.osc.name})")
             elif self.osc.fake:
-                print(tr("실제 X18 응답 없음 → 가상 X18만으로 동작합니다", "No answer from a real mixer → running with the virtual X18 only"))
+                print(tr("실제 믹서 응답 없음 → 가상 믹서만으로 동작합니다", "No answer from a real mixer → running with the virtual mixer only"))
             else:
-                print(tr("⚠ 실제 X18 응답 없음 — 랜선·Wi-Fi 연결을 확인하세요. "
-                      "(믹서 없이 테스트하려면 '가상 X18 화면 보기'를 체크하세요)", "⚠ No answer from the mixer — check the cable or Wi-Fi connection. "
+                print(tr("⚠ 실제 믹서 응답 없음 — 랜선·Wi-Fi 연결을 확인하십시오. "
+                      "(믹서 없이 시험하려면 '페이더 화면'을 켜십시오)", "⚠ No answer from the mixer — check the cable or Wi-Fi connection. "
                       "(To try the app without a mixer, turn on 'Fader view')"))
                 return
-        got = 0
-        for c in range(1, NUM_CH + 1):
+            self.set_model(self.osc.model)
+        total, got = self.m.n, 0
+        for c in range(1, total + 1):
             v = self.osc.query(f"/ch/{c:02d}/mix/on")
             if v is not None:
                 self.mute[c - 1] = (int(v) == 0)
@@ -1224,13 +1399,13 @@ class Bridge:
             v = self.osc.query(addr)
             if v is not None:
                 setattr(self, attr, conv(v))
-        v = self.osc.query("/headamp/17/gain")
+        v = self.osc.query(self.m.aux_gain[0])
         if v is not None:
             self.aux_trim = float(v)
         v = self.osc.query("/rtn/aux/mix/on")
         if v is not None:
             self.aux_mute = int(v) == 0
-        for attr, n in (("aux_solo", "17"), ("fxr_solo", "18")):
+        for attr, n in (("aux_solo", self.m.aux_solo), ("fxr_solo", self.m.fx_solo)):
             v = self.osc.query(f"/-stat/solosw/{n}")
             if v is not None:
                 setattr(self, attr, int(v) == 1)
@@ -1238,12 +1413,14 @@ class Bridge:
             self.aux_fx_saved = self.aux_fx
         self.arm_takeover()
         if got:
-            print(tr(f"믹서 상태 동기화 완료 ({got}/16 채널)", f"Mixer state synced: complete ({got}/16 channels)"))
+            print(tr(f"믹서 상태 동기화 완료 ({got}/{total} 채널)", f"Mixer state synced: complete ({got}/{total} channels)"))
+            if not getattr(self.osc, "fx_ok", True):
+                print(self.NO_FX)
         else:
-            print(tr("⚠ 믹서 응답 없음 — IP와 Wi-Fi 연결을 확인하세요.", "⚠ No answer from the mixer — check the IP and the Wi-Fi connection."))
+            print(tr("⚠ 믹서 응답 없음 — IP와 Wi-Fi 연결을 확인하십시오.", "⚠ No answer from the mixer — check the IP and the Wi-Fi connection."))
 
     def ch(self, strip):
-        """스트립(0~4) -> 채널 번호(1~16). 고정 스트립(5~7)이거나 해당 없으면 None."""
+        """스트립(0~4) -> 채널 번호(1~16, X32는 1~32). 고정 스트립(5~7)이거나 해당 없으면 None."""
         if strip >= self.CH_STRIPS:
             return None
         first, last = self.BANKS[self.bank]
@@ -1254,7 +1431,7 @@ class Bridge:
 
     def send(self, addr, value, quiet=False):
         self.osc.send_message(addr, value)
-        line = f"  -> {addr} {value}"
+        line = f"  -> {self.osc.shown(addr) if hasattr(self.osc, 'shown') else addr} {value}"
         if quiet:
             self.last_line = line      # 화면 상태줄에만 표시 (기록칸 부담 줄임)
         else:
@@ -1335,6 +1512,9 @@ class Bridge:
     def on_fader(self, strip, val):
         """튐 방지를 거쳐 페이더 값 반영"""
         prev, self.phys[strip] = self.phys[strip], val
+        if not self.ready:
+            self.last_line = tr("  믹서 상태를 읽는 중 — 잠시 뒤부터 따라갑니다", "  Reading the mixer — the faders will follow in a moment")
+            return
         t = self.target(strip)
         if not self.picked[strip] and t is not None:
             crossed = prev is not None and (prev - t) * (val - t) <= 0
@@ -1346,7 +1526,7 @@ class Bridge:
                 return      # 연결되는 순간엔 실제 값을 그대로 유지 (튐 없음), 다음 움직임부터 따라감
             else:
                 way = tr("올려", "up") if val < t else tr("내려", "down")
-                self.last_line = tr(f"  {self.strip_name(strip)}: 페이더를 {way} 실제 위치({fader_db(t)} dB)에 맞추세요", f"  {self.strip_name(strip)}: move the fader {way} to the actual level ({fader_db(t)} dB)")
+                self.last_line = tr(f"  {self.strip_name(strip)}: 페이더를 {way} 실제 위치({fader_db(t)} dB)에 맞추십시오", f"  {self.strip_name(strip)}: move the fader {way} to the actual level ({fader_db(t)} dB)")
                 if strip not in self.waiting:
                     self.waiting.add(strip)
                     print(tr(f"⏸ {self.strip_name(strip)} 튐 방지 대기 — 페이더를 {way} 실제 위치에 맞추면 따라갑니다", f"⏸ {self.strip_name(strip)} on hold to prevent a jump — move the fader {way} to the actual level to pick it up"))
@@ -1425,13 +1605,21 @@ class Bridge:
                                    velocity=127 if (self.qlab and self.qlab.led_on) else 0))
         self.out.send(mido.Message("note_on", note=NOTE_QL_STOPALL, velocity=0))
 
+    NO_FX = Both("[안내] 이 X32의 FX1은 버스로 연결돼 있지 않아 R 버튼(리버브 보내기)은 쓰지 않습니다 (X32의 FX1 입력을 MIX 13 같은 버스로 고르면 됩니다)",
+                 "[Info] FX1 on this X32 is not fed by a mix bus, so the R buttons (reverb send) are not used (choose a bus such as MIX 13 as the FX1 input)")
+
     def toggle_fx(self, n):
         """R 버튼: 채널의 FX1(리버브) 보내기 켜기/끄기, 8번 = FX1 리턴 전체 켜기/끄기"""
+        if n < 6 and not getattr(self.osc, "fx_ok", True):
+            self.last_line = "  " + str(self.NO_FX)
+            print(self.NO_FX)
+            self.refresh_leds()
+            return
         if n == 7:
             self.fx_rtn_on = not self.fx_rtn_on
             if not self.fx_rtn_on:
                 # 전체 끄기: 켜져 있던 채널을 기억하고 모두 끔
-                self.fx_snapshot = [c for c in range(1, NUM_CH + 1)
+                self.fx_snapshot = [c for c in range(1, self.m.n + 1)
                                     if self.fx_level[c - 1] and self.fx_level[c - 1] > 0]
                 for c in self.fx_snapshot:
                     self.fx_saved[c - 1] = self.fx_level[c - 1]
@@ -1523,19 +1711,21 @@ class Bridge:
             s = msg.control - 16
             step = msg.value if msg.value < 64 else -(msg.value - 64)
             if s == 5:
-                # AUX(MR): 아날로그 입력 17·18의 게인 (X-AIR Edit의 Aux 게인 칸), 한 칸 0.5 dB
+                # AUX: XR18·MR18은 아날로그 입력 17·18의 게인, X32는 AUX IN 1·2의 트림. 한 칸 0.5 dB
+                trim = self.m is X32
                 if self.aux_trim is None and hasattr(self.osc, "query"):
-                    v = self.osc.query("/headamp/17/gain")
+                    v = self.osc.query(self.m.aux_gain[0])
                     if v is not None:
                         self.aux_trim = float(v)
                 if self.aux_trim is None:
                     print(tr("AUX(MR) 현재 게인을 읽지 못해 건너뜁니다 (믹서 연결 확인)", "Skipped: could not read the current AUX gain (check the mixer connection)"))
                     return
-                g = round(min(1.0, max(0.0, self.aux_trim + step * GAIN_STEP)), 4)
+                g = round(min(1.0, max(0.0, self.aux_trim + step * (TRIM_STEP if trim else GAIN_STEP))), 4)
                 self.aux_trim = g
-                self.osc.send_message("/headamp/17/gain", g)
-                self.osc.send_message("/headamp/18/gain", g)      # 스테레오 오른쪽도 같이
-                self.last_line = tr(f"  -> AUX(MR) 게인 {gain_db(g):+.1f} dB", f"  -> AUX gain {gain_db(g):+.1f} dB")
+                for a in self.m.aux_gain:             # 스테레오 오른쪽도 같이
+                    self.osc.send_message(a, g)
+                db = (trim_db if trim else gain_db)(g)
+                self.last_line = tr(f"  -> AUX(MR) 게인 {db:+.1f} dB", f"  -> AUX gain {db:+.1f} dB")
             elif s in (6, 7):
                 # FX1(Effect) · Main LR: 입력 게인이 없어 볼륨(페이더)을 한 칸 0.5 dB씩 조절
                 cur = self.target(s)
@@ -1553,6 +1743,9 @@ class Bridge:
                 c = self.ch(s)
                 if not c:
                     return
+                ha = getattr(self.osc, "real", None) if getattr(self.osc, "real_ok", None) else None
+                if hasattr(ha, "check_ha") and ha.check_ha(c):
+                    self.gain[c - 1] = None           # 믹서에서 입력 연결이 바뀜 → 새 프리앰프의 값부터 다시 읽음
                 if self.gain[c - 1] is None and hasattr(self.osc, "query"):
                     v = self.osc.query(f"/headamp/{c:02d}/gain")
                     if v is not None:
@@ -1560,10 +1753,17 @@ class Bridge:
                 if self.gain[c - 1] is None:
                     print(tr(f"CH{c} 현재 게인을 읽지 못해 건너뜁니다 (믹서 연결 확인)", f"Skipped: could not read the current CH{c} gain (check the mixer connection)"))
                     return
-                g = min(1.0, max(0.0, self.gain[c - 1] + step * GAIN_STEP))
+                trim = c in getattr(self.osc, "trim_ch", ())
+                g = min(1.0, max(0.0, self.gain[c - 1] + step * (TRIM_STEP if trim else GAIN_STEP)))
                 self.gain[c - 1] = g
                 self.osc.send_message(f"/headamp/{c:02d}/gain", round(g, 4))
-                self.last_line = tr(f"  -> CH{c} 게인 {gain_db(g):+.1f} dB", f"  -> CH{c} gain {gain_db(g):+.1f} dB")
+                h = getattr(ha, "ha", {}).get(c)
+                for c2 in [k for k, v in getattr(ha, "ha", {}).items() if h is not None and v == h and k != c]:
+                    self.gain[c2 - 1] = g             # X32에서 같은 프리앰프를 쓰는 다른 채널
+                    self.osc.mirror(f"/headamp/{c2:02d}/gain", round(g, 4))
+                db = (trim_db if trim else gain_db)(g)
+                word = tr("트림", "trim") if trim else tr("게인", "gain")
+                self.last_line = f"  -> CH{c} {word} {db:+.1f} dB"
 
         elif msg.type in ("note_on", "note_off") and 24 <= msg.note <= 30 and \
                 (msg.type == "note_off" or msg.velocity == 0):
@@ -1648,7 +1848,7 @@ class Bridge:
             self.last_line = tr(f"  {KEY_TARGET_NAMES.get(KEY_TARGET, KEY_TARGET)}: 실행 중인 창을 찾지 못했습니다", f"  {KEY_TARGET_NAMES.get(KEY_TARGET, KEY_TARGET)}: no open window found")
             return
         if ok == "!":
-            self.last_line = tr(f"  ⚠ {KEY_TARGET_NAMES.get(KEY_TARGET, KEY_TARGET)} 창으로 전환이 막혀 키를 보내지 않았습니다 (한 번 더 누르세요)", f"  ⚠ Could not switch to {KEY_TARGET_NAMES.get(KEY_TARGET, KEY_TARGET)}, so no key was sent (press once more)")
+            self.last_line = tr(f"  ⚠ {KEY_TARGET_NAMES.get(KEY_TARGET, KEY_TARGET)} 창으로 전환이 막혀 키를 보내지 않았습니다 (한 번 더 누르십시오)", f"  ⚠ Could not switch to {KEY_TARGET_NAMES.get(KEY_TARGET, KEY_TARGET)}, so no key was sent (press once more)")
             print(self.last_line.strip())
             return
         if ok:
@@ -1656,8 +1856,8 @@ class Bridge:
         elif not Bridge._key_warned:
             Bridge._key_warned = True
             print(tr("방향키를 보내려면 맥에서 한 번 허용이 필요합니다: 시스템 설정 > 개인정보 보호 및 보안 > "
-                  "손쉬운 사용에서 'SMC-X18'을 켠 뒤 앱을 다시 실행하세요. (다른 프로그램에 키 입력을 보내는 앱은 모두 필요)", "To send arrow keys, macOS needs your permission once: System Settings > Privacy & Security > "
-                  "Accessibility, turn on 'SMC-X18', then reopen the app. (Every app that sends keys to other apps needs this)"))
+                  "손쉬운 사용에서 'ISSUUTA-MIXER'을 켠 뒤 앱을 다시 실행하십시오. (다른 프로그램에 키 입력을 보내는 앱은 모두 필요)", "To send arrow keys, macOS needs your permission once: System Settings > Privacy & Security > "
+                  "Accessibility, turn on 'ISSUUTA-MIXER', then reopen the app. (Every app that sends keys to other apps needs this)"))
 
     _sysvol = None
     vol_show = None
@@ -1829,11 +2029,11 @@ class WinQlabLink:
             return name + tr(" (윈도우에서만 동작)", " (Windows only)")
         h, _title_ = win_find(self.FRONT_KEYS)
         if not h:
-            return name + tr(" — GoPause 창을 찾지 못했습니다 (GoPause를 먼저 실행하세요)", " — GoPause window not found (open GoPause first)")
+            return name + tr(" — GoPause 창을 찾지 못했습니다 (GoPause를 먼저 실행하십시오)", " — GoPause window not found (open GoPause first)")
         win_keep_off_show(h)                   # 송출 화면에 있으면 노트북 화면으로
         if not win_force_front(h) or not win_send_key(h, vk, ext):
             # 창 전환이 막혔을 때 키를 보내면 슬라이드 쇼 등 엉뚱한 곳으로 들어가므로 보내지 않음
-            print(tr(f"⚠ GoPause 창으로 전환이 막혀 {name}을(를) 보내지 않았습니다 — 한 번 더 누르세요", f"⚠ Could not switch to GoPause, so {name} was not sent — press once more"))
+            print(tr(f"⚠ GoPause 창으로 전환이 막혀 {name}을(를) 보내지 않았습니다 — 한 번 더 누르십시오", f"⚠ Could not switch to GoPause, so {name} was not sent — press once more"))
             return name + tr(" ⚠ 전환 실패, 보내지 않음", " ⚠ could not switch, not sent")
         if n == NOTE_QL_PAUSE:
             self.paused = not self.paused
@@ -1921,7 +2121,7 @@ def ensure_bleak(parent):
     if not messagebox.askyesno(
             tr("블루투스 연결", "Bluetooth connection"),
             tr("블루투스 연결에 필요한 부품(bleak)을 설치합니다.\n"
-            "인터넷 연결이 필요하며 30초 정도 걸립니다.\n\n설치할까요?", "The part needed for Bluetooth (bleak) will be installed.\n"
+            "인터넷 연결이 필요하며 30초 정도 걸립니다.\n\n설치하시겠습니까?", "The part needed for Bluetooth (bleak) will be installed.\n"
             "This needs an internet connection and takes about 30 seconds.\n\nInstall now?"), parent=parent):
         return False
     import importlib
@@ -1942,7 +2142,7 @@ def ensure_bleak(parent):
         import bleak  # noqa: F401
         return True
     except Exception:
-        messagebox.showinfo(tr("설치 완료", "Install complete"), tr("설치가 끝났습니다. 프로그램을 다시 실행해 주세요.", "Installation is complete. Please start the app again."), parent=parent)
+        messagebox.showinfo(tr("설치 완료", "Install complete"), tr("설치가 끝났습니다. 프로그램을 다시 실행해 주십시오.", "Installation is complete. Please start the app again."), parent=parent)
         return False
 
 
@@ -2203,7 +2403,7 @@ class BleLink:
                     return d
             return None
         try:
-            print(tr("블루투스 검색 중... (SMC-Mixer 전원을 켜 두세요)", "Searching over Bluetooth... (keep the SMC-Mixer switched on)"))
+            print(tr("블루투스 검색 중... (SMC-Mixer 전원을 켜 두십시오)", "Searching over Bluetooth... (keep the SMC-Mixer switched on)"))
             dev = None
             for _ in range(3):
                 found = await BleakScanner.discover(timeout=5.0, return_adv=True)
@@ -2258,7 +2458,7 @@ class BleLink:
                         pass
                     # 실패하면 오래된 페어링 기록을 지우고, 새로 검색해서 재연결
                     if await unpair_ble(self.keyword):
-                        print(tr("※ Windows에 '장치를 연결할까요?' 창이 뜨면 [허용]을 눌러 주세요.", "※ If Windows asks whether to connect the device, choose [Allow]."))
+                        print(tr("※ Windows에 '장치를 연결할까요?' 창이 뜨면 [허용]을 눌러 주십시오.", "※ If Windows asks whether to connect the device, choose [Allow]."))
                     await self.asyncio.sleep(1.0)
                     found = await BleakScanner.discover(timeout=5.0, return_adv=True)
                     for d, adv in found.values():
@@ -2281,7 +2481,7 @@ class BleLink:
                         tr("SMC-Mixer의 MIDI 신호 통로가 보이지 않습니다.\n"
                         " ① Windows 설정 > Bluetooth 및 장치에서 SMC-Mixer를 [장치 제거]\n"
                         " ② SMC-Mixer 전원을 껐다 켜고 BT 버튼이 깜박이는지 확인\n"
-                        " ③ 이 앱에서 다시 [연동 시작] (Windows 설정에서 직접 페어링하지 마세요)", "The SMC-Mixer's MIDI channel is not visible.\n"
+                        " ③ 이 앱에서 다시 [연동 시작] (Windows 설정에서 직접 페어링하지 마십시오)", "The SMC-Mixer's MIDI channel is not visible.\n"
                         " ① In Windows Settings > Bluetooth & devices, choose [Remove device] for the SMC-Mixer\n"
                         " ② Switch the SMC-Mixer off and on and check that the BT button is blinking\n"
                         " ③ Press [Start link] in this app again (do not pair it in Windows Settings)"))
@@ -2291,11 +2491,11 @@ class BleLink:
                 except Exception:
                     pass
                 if await unpair_ble(self.keyword):
-                    print(tr("※ Windows에 '장치를 연결할까요?' 창이 뜨면 [허용]을 눌러 주세요.", "※ If Windows asks whether to connect the device, choose [Allow]."))
+                    print(tr("※ Windows에 '장치를 연결할까요?' 창이 뜨면 [허용]을 눌러 주십시오.", "※ If Windows asks whether to connect the device, choose [Allow]."))
                 await self.asyncio.sleep(2.0)
                 d = await rescan(8.0)
                 if d is None:
-                    print(tr("다시 검색했지만 보이지 않습니다 — SMC-Mixer 전원을 껐다 켜 주세요. 계속 찾는 중...", "Still not visible — please switch the SMC-Mixer off and on. Searching..."))
+                    print(tr("다시 검색했지만 보이지 않습니다 — SMC-Mixer 전원을 껐다 켜 주십시오. 계속 찾는 중...", "Still not visible — please switch the SMC-Mixer off and on. Searching..."))
                     await self.asyncio.sleep(3.0)
                     d = await rescan(10.0)
                 if d is None:
@@ -2361,7 +2561,7 @@ class BleLink:
                     old = self.battery
                     await self._read_battery()
                     if self.battery is not None and old is not None and self.battery <= 20 < old:
-                        print(tr(f"⚠ SMC-Mixer 배터리 부족 ({self.battery}%) — 충전해 주세요", f"⚠ SMC-Mixer battery low ({self.battery}%) — please charge it"))
+                        print(tr(f"⚠ SMC-Mixer 배터리 부족 ({self.battery}%) — 충전해 주십시오", f"⚠ SMC-Mixer battery low ({self.battery}%) — please charge it"))
 
     def _set_battery(self, pct):
         # 잔량이 출렁이므로 값이 오른다고 '충전 중'으로 보지 않는다 (충전 중 표시는 USB가 꽂혔을 때만)
@@ -2375,7 +2575,7 @@ class BleLink:
 
     def _on_disc(self, _client):
         if self.stop_evt and not self.stop_evt.is_set():
-            print(tr("⚠ 블루투스 연결이 끊어졌습니다. [연동 중지] 후 다시 시작하세요.", "⚠ Bluetooth connection lost. Press [Stop link], then start again."))
+            print(tr("⚠ 블루투스 연결이 끊어졌습니다. [연동 중지] 후 다시 시작하십시오.", "⚠ Bluetooth connection lost. Press [Stop link], then start again."))
 
     def _on_notify(self, _handle, data):
         for m in parse_ble_midi(bytes(data)):
@@ -2440,13 +2640,13 @@ C = dict(
     mint="#5eead4", amber="#f5a524", green="#34d399",
 )
 SIDEBAR_W = 420
-APP_VERSION = "1.9.0"
+APP_VERSION = "2.0.0"
 
 # ---------------------------------------------------------------- 새 버전 알림
 # 켤 때 한 번, 공개 저장소의 최신 릴리스만 확인한다. 받기는 사용자가 누를 때만(브라우저로), 스스로 바꾸거나 다시 켜지 않는다.
 # 인터넷이 없거나 확인에 실패하거나 릴리스가 없으면 아무 표시 없이 평소처럼 동작한다.
 UPDATE_REPO = "issuuta/smc-x18-bridge"       # 공개 저장소 주소는 여기 한 곳에서만 바꾼다
-UPDATE_ASSET = r"XR18-MIDI-MIXER-WIN-v(\d+(?:\.\d+)+)\.zip"   # 릴리스에 올린 파일 이름에서 이 운영체제용 버전을 읽는다
+UPDATE_ASSET = r"(?:ISSUUTA-MIXER|XR18-MIDI-MIXER)-WIN-v(\d+(?:\.\d+)+)\.zip"   # 릴리스에 올린 파일 이름에서 이 운영체제용 버전을 읽는다
 
 
 def version_tuple(v):
@@ -2457,7 +2657,7 @@ def version_tuple(v):
 def fetch_latest_release(timeout=6):
     """최신 릴리스 정보(dict). 못 받으면 None"""
     url = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
-    agent = f"smc-x18-bridge/{APP_VERSION}"
+    agent = f"issuuta-mixer/{APP_VERSION}"
     try:
         import urllib.request
         req = urllib.request.Request(url, headers={"User-Agent": agent, "Accept": "application/vnd.github+json"})
@@ -2485,7 +2685,7 @@ def newer_release(data, current=None):
         for a in data.get("assets") or []:
             m = re.fullmatch(UPDATE_ASSET, a.get("name") or "")
             url = a.get("browser_download_url") or ""
-            if not m or not url.startswith(f"https://github.com/{UPDATE_REPO}/releases/download/"):
+            if not m or not re.match(r"https://github\.com/issuuta/[\w.-]+/releases/download/", url):      # 저장소 이름이 바뀌어도 알림이 이어지게
                 continue
             v = version_tuple(m.group(1))
             if v > now and (best is None or v > best[0]):
@@ -2810,7 +3010,7 @@ def db_to_fader(db):
 
 
 class FakeX18:
-    """진짜 X18처럼 OSC 명령을 받아 화면에 보여주는 가상 믹서 (연결 중에는 실제 믹서 미러)
+    """진짜 믹서처럼 OSC 명령을 받아 화면에 보여주는 가상 믹서 (연결 중에는 실제 믹서 미러)
 
     화면은 가로·세로 같은 비율로만 확대/축소되어 노브·버튼 모양이 찌그러지지 않고,
     남는 세로 공간은 페이더 길이로만 늘어난다 (실제 콘솔처럼)."""
@@ -2831,21 +3031,9 @@ class FakeX18:
         import socket
         import threading
         self.app = app
-        self.state = {}
         self.visible = True
-        for c in range(1, NUM_CH + 1):
-            self.state[f"/ch/{c:02d}/mix/fader"] = 0.75
-            self.state[f"/ch/{c:02d}/mix/on"] = 1
-            self.state[f"/ch/{c:02d}/mix/pan"] = 0.5
-            self.state[f"/headamp/{c:02d}/gain"] = 0.25
-            self.state[f"/-stat/solosw/{c:02d}"] = 0
-            self.state[f"/ch/{c:02d}/mix/{FX_BUS}/level"] = 0.0
-        self.state.update({"/lr/mix/fader": 0.75, "/lr/mix/on": 1, "/lr/mix/pan": 0.5,
-                           "/rtn/1/mix/on": 1, "/rtn/1/mix/fader": 0.75, "/rtn/1/mix/pan": 0.5,
-                           "/rtn/aux/mix/fader": 0.75, "/rtn/aux/mix/on": 1, "/rtn/aux/mix/pan": 0.5,
-                           f"/rtn/aux/mix/{FX_BUS}/level": 0.0,
-                           "/headamp/17/gain": 0.25,
-                           "/-stat/solosw/17": 0, "/-stat/solosw/18": 0})
+        self.view = None
+        self.set_model(MODELS.get(app.mixer_kind.get(), XAIR))
         self.last = None
         self.last_t = 0.0
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -2862,6 +3050,23 @@ class FakeX18:
         self.cv.pack(fill="both", expand=True)
         self._sig = None
         self.draw()
+
+    @property
+    def state(self):
+        return self.view[1]
+
+    def set_model(self, m):
+        """기종이 정해지면 그 기종의 채널로 화면을 바꿈"""
+        if self.view and self.view[0] is m:
+            return
+        st = {"/lr/mix/fader": 0.75, "/lr/mix/on": 1, "/lr/mix/pan": 0.5,
+              "/rtn/1/mix/on": 1, "/rtn/1/mix/fader": 0.75, "/rtn/1/mix/pan": 0.5,
+              "/rtn/aux/mix/fader": 0.75, "/rtn/aux/mix/on": 1, "/rtn/aux/mix/pan": 0.5, f"/rtn/aux/mix/{FX_BUS}/level": 0.0,
+              m.aux_gain[0]: 0.5 if m is X32 else 0.25, f"/-stat/solosw/{m.aux_solo}": 0, f"/-stat/solosw/{m.fx_solo}": 0}
+        for c in range(1, m.n + 1):
+            st.update({f"/ch/{c:02d}/mix/fader": 0.75, f"/ch/{c:02d}/mix/on": 1, f"/ch/{c:02d}/mix/pan": 0.5,
+                       f"/headamp/{c:02d}/gain": 0.25, f"/-stat/solosw/{c:02d}": 0, f"/ch/{c:02d}/mix/{FX_BUS}/level": 0.0})
+        self.view = (m, st)
 
     def _serve(self):
         import time as _t
@@ -2904,13 +3109,15 @@ class FakeX18:
         if cw < 60 or chh < 60:
             return
         br = self.app.bridge
-        st = self.state
+        m, st = self.view
         hot = self.last if _t.time() - self.last_t < 1.5 else None
         osc = getattr(self.app, "osc", None)
         real = osc.real_ok if osc else None
         phys = tuple(br.phys) if br else ()
         picked = tuple(br.picked) if br else ()
-        sig = (cw, chh, tuple(sorted(st.items())), hot, br.bank if br else -1, phys, picked, real,
+        name = (osc.name if osc else "") or tr("믹서", "mixer")
+        trims = osc.trim_ch if osc else set()
+        sig = (cw, chh, m.kind, name, tuple(sorted(trims)), tuple(sorted(st.items())), hot, br.bank if br else -1, phys, picked, real,
                br.last_line if br else None)
         if sig == self._sig:          # 바뀐 것이 없으면 다시 그리지 않음
             return
@@ -2929,30 +3136,34 @@ class FakeX18:
             return (FONT_MONO, max(7, round(n * s)), *style)
 
         cv.delete("all")
-        bank = br.BANKS[br.bank] if br else Bridge.BANKS[0]
+        nb = min(br.bank, len(m.banks) - 1) if br else 0
+        bank = m.banks[nb]
+        c0 = m.first_shown(nb)              # 화면 맨 왼쪽 채널 (X32는 뱅크를 넘기면 함께 넘어감)
 
         # ---- 머리글: 제목 · 모드 · 뱅크
         hy = 27 * s
         t = cv.create_text(X(self.MARGIN), hy, text=tr("페이더", "Faders"), anchor="w", fill=C["text"], font=F(15, "bold"))
         tx = cv.bbox(t)[2] + 12 * s
         if br is None:
-            mode, mc = tr("가상 X18 · 대기", "Virtual X18 · idle"), C["dim"]
+            mode, mc = tr("가상 믹서 · 대기", "Virtual mixer · idle"), C["dim"]
         elif real:
-            mode, mc = tr("실제 X18 미러", "Mirroring the real X18"), C["green"]
+            mode, mc = tr(f"실제 {name} 미러", f"Mirroring the real {name}"), C["green"]
         elif real is False:
-            mode, mc = tr("가상 X18 (믹서 응답 없음)", "Virtual X18 (no answer from mixer)"), C["amber"]
+            mode, mc = tr("가상 믹서 (믹서 응답 없음)", "Virtual mixer (no answer)"), C["amber"]
         else:
-            mode, mc = tr("X18 확인 중…", "Checking X18…"), C["amber"]
+            mode, mc = tr("믹서 확인 중…", "Checking the mixer…"), C["amber"]
         mt = cv.create_text(tx + 12 * s, hy, text=mode, anchor="w", fill=mc, font=F(10, "bold"))
         b = cv.bbox(mt)
         bg_id = rrect(cv, tx, hy - 12 * s, b[2] + 12 * s, hy + 12 * s, 12 * s, fill=shade(mc, -0.78), outline=shade(mc, -0.45))
         cv.tag_lower(bg_id, mt)
         xr = X(self.BASE_W - self.MARGIN)
         bank_left = xr
-        for i in reversed(range(len(Bridge.BANKS))):
-            a, z = Bridge.BANKS[i]
-            sel = br is not None and br.bank == i
+        for i in reversed(range(len(m.banks))):
+            a, z = m.banks[i]
+            sel = br is not None and nb == i
             label = tr(f"뱅크 {i + 1}   CH {a}–{z}", f"Bank {i + 1}   CH {a}–{z}") if a != z else tr(f"뱅크 {i + 1}   CH {a}", f"Bank {i + 1}   CH {a}")
+            if len(m.banks) > 4:            # X32는 뱅크가 7개라 짧게
+                label = tr(f"뱅크 {i + 1}  {a}–{z}", f"Bank {i + 1}  {a}–{z}")
             lt = cv.create_text(xr - 14 * s, hy, text=label, anchor="e", font=F(10, "bold" if sel else "normal"),
                                 fill=C["accent_ink"] if sel else C["sub"])
             lb = cv.bbox(lt)
@@ -2964,14 +3175,16 @@ class FakeX18:
             cv.tag_bind(f"bank{i}", "<Button-1>", lambda e, i=i: self._pick_bank(i))
             xr = lb[0] - 22 * s
             bank_left = lb[0] - 14 * s
-        recent = (br.last_line or "").strip() if br else ""
+        recent = (br.last_line or "").strip().removeprefix("->").strip() if br else ""
         if recent:
             x_a, x_b = b[2] + 30 * s, bank_left - 16 * s
             if x_b - x_a > 80 * s:
                 rt = cv.create_text(x_a, hy, text=tr("최근 조작  ", "Last move  ") + recent, anchor="w", fill=C["accent"], font=F(10))
-                while cv.bbox(rt)[2] > x_b and len(recent) > 4:
+                while cv.bbox(rt)[2] > x_b and len(recent) > 7:
                     recent = recent[:-2]
                     cv.itemconfigure(rt, text=tr("최근 조작  ", "Last move  ") + recent + "…")
+                if cv.bbox(rt)[2] > x_b:      # 자리가 너무 좁으면(뱅크가 많은 X32) 아예 적지 않는다
+                    cv.delete(rt)
 
         # ---- 채널 스트립
         y0 = self.TOP_H * s
@@ -3003,13 +3216,14 @@ class FakeX18:
                 x1 = X(self.MARGIN + self.SCALE_W + i * (self.STRIP_W + self.GAP))
                 w = self.STRIP_W * s
             x2, cx = x1 + w, x1 + w / 2
-            n2 = f"{i + 1:02d}"
+            c = c0 + i
+            n2 = f"{c:02d}"
             key = {"ch": f"/ch/{n2}/mix", "aux": "/rtn/aux/mix", "fx": "/rtn/1/mix", "lr": "/lr/mix"}[kind]
-            solo_id = {"ch": n2, "aux": "17", "fx": "18", "lr": None}[kind]
-            active = kind == "ch" and br is not None and bank[0] <= i + 1 <= bank[1]
+            solo_id = {"ch": n2, "aux": m.aux_solo, "fx": m.fx_solo, "lr": None}[kind]
+            active = kind == "ch" and br is not None and bank[0] <= c <= bank[1]
             touched = bool(hot) and (hot.startswith(key) or
                                      (solo_id is not None and hot.endswith(f"solosw/{solo_id}")) or
-                                     (kind == "ch" and hot.endswith(f"/{n2}/gain")) or
+                                     (kind == "ch" and hot.endswith(f"/{n2}/gain")) or (kind == "aux" and hot in m.aux_gain) or
                                      (lr and hot == "/rtn/1/mix/on"))
             tone = {"aux": C["amber"], "fx": C["orange"], "lr": C["purple"]}.get(kind)
             if fixed:
@@ -3025,7 +3239,7 @@ class FakeX18:
             tag_fill = tone if fixed else (C["accent"] if active else "#232836")
             tag_ink = shade(tone, -0.85) if fixed else (C["accent_ink"] if active else C["sub"])
             rrect(cv, x1 + 6 * s, y0 + 8 * s, x2 - 6 * s, y0 + 30 * s, 6 * s, fill=tag_fill, outline="")
-            cv.create_text(cx, y0 + 19 * s, text={"ch": f"CH {i + 1}", "aux": "AUX", "fx": "FX1", "lr": "MAIN"}[kind],
+            cv.create_text(cx, y0 + 19 * s, text={"ch": f"CH {c}", "aux": "AUX", "fx": "FX1", "lr": "MAIN"}[kind],
                            fill=tag_ink, font=F(10, "bold"))
 
             # 노브 (채널·AUX·FX1 = 게인, MAIN = 볼륨)
@@ -3034,12 +3248,12 @@ class FakeX18:
                 v = float(st[key + "/fader"])
                 txt, col, a0, ext, cap = fader_db(v), tone, 225, -270 * v, "VOL"
             elif fixed:
-                v = float(st.get("/headamp/17/gain", 0.25))
-                txt, col, a0, ext, cap = f"{gain_db(v):+.1f}", tone, 225, -270 * v, "GAIN"
+                v = float(st.get(m.aux_gain[0], 0.25))
+                txt, col, a0, ext, cap = f"{(trim_db if m is X32 else gain_db)(v):+.1f}", tone, 225, -270 * v, "TRIM" if m is X32 else "GAIN"
             else:
                 v = float(st[f"/headamp/{n2}/gain"])
-                txt, col, a0, ext, cap = f"{gain_db(v):+.1f}", "#7cc8ff", 225, -270 * v, "GAIN"
-            knob_hot = touched and hot.endswith(("/fader",) if kind in ("lr", "fx") else ("/gain",))
+                txt, col, a0, ext, cap = f"{(trim_db if c in trims else gain_db)(v):+.1f}", "#7cc8ff", 225, -270 * v, "TRIM" if c in trims else "GAIN"
+            knob_hot = touched and hot.endswith(("/fader",) if kind in ("lr", "fx") else ("/gain", "/trim"))
             rr = r + 5 * s
             cv.create_arc(cx - rr, ky - rr, cx + rr, ky + rr, start=225, extent=-270, style="arc",
                           outline="#262c3a", width=max(2, round(3.5 * s)))
@@ -3090,7 +3304,7 @@ class FakeX18:
             hw, hh = min(w - 16 * s, 40 * s) / 2, 13 * s
 
             if br:
-                strip = {"aux": 5, "fx": 6, "lr": 7}.get(kind, (i + 1 - bank[0]) if active else None)
+                strip = {"aux": 5, "fx": 6, "lr": 7}.get(kind, (c - bank[0]) if active else None)
                 if strip is not None and br.phys[strip] is not None and not br.picked[strip]:
                     # 튐 방지 대기: 물리 페이더 위치를 투명한 '고스트 손잡이'로 표시
                     gy = fy(br.phys[strip])
@@ -3151,9 +3365,15 @@ def win_front_title(keys):
     return True
 
 
-def win_front_xair():
-    """Windows: 실행 중인 X-AIR Edit 창을 (송출 화면 밖에서) 맨 앞으로 (없으면 False)"""
-    h, _t = win_find(("X AIR", "X-AIR", "XAIR"), exclude=("SMC", "XR18-MIDI"))
+EDIT_KEYS = {"xair": ("X AIR", "X-AIR", "XAIR", "M AIR EDIT", "M-AIR-EDIT", "M-AIR EDIT"),
+             "x32": ("X32-EDIT", "X32 EDIT", "X32EDIT", "M32-EDIT", "M32 EDIT", "M32EDIT")}
+
+
+def win_front_xair(kind="xair"):
+    """Windows: 실행 중인 믹서 편집 앱(X-AIR Edit · X32-Edit 등) 창을 (송출 화면 밖에서) 맨 앞으로 (없으면 False)"""
+    h, _t = win_find(EDIT_KEYS[kind], exclude=("SMC",) + MY_TITLES)
+    if not h:                            # 다른 기종의 편집 앱이라도 켜져 있으면
+        h, _t = win_find(EDIT_KEYS["x32" if kind == "xair" else "xair"], exclude=("SMC",) + MY_TITLES)
     if not h:
         return False
     win_keep_off_show(h)
@@ -3175,7 +3395,7 @@ class App:
         self.closed = False          # 언어를 바꿔 화면을 새로 만들면 True
         cfg = load_settings()
 
-        root.title(tr(f"SMC-X18 연동  v{APP_VERSION}", f"SMC-X18 Bridge  v{APP_VERSION}"))
+        root.title(tr(f"이슈타 믹서  v{APP_VERSION}", f"Issuuta Mixer  v{APP_VERSION}"))
         try:   # 창 아이콘 (exe 안에 포함된 아이콘 또는 같은 폴더의 SMC-X18.ico)
             base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(sys.argv[0])))
             ico = os.path.join(base, "SMC-X18.ico")
@@ -3197,7 +3417,8 @@ class App:
         except Exception:
             gw = gh = 0
         if gh < 780 or gw < (1000 if panel_on else SIDEBAR_W):     # 예전(작은) 창 크기 → 새 기본 크기
-            geo = f"{min(1500, sw - 40)}x{min(880, sh - 90)}"
+            gw, gh = min(1500, sw - 40), min(930, sh - 90)
+            geo = f"{gw}x{gh}+{(sw - gw) // 2}+{max(0, (sh - gh - 80) // 2)}"   # 아래쪽이 작업 표시줄에 가리지 않게
         root.geometry(geo)
         root.minsize(SIDEBAR_W, min(780, sh - 90))
 
@@ -3250,8 +3471,8 @@ class App:
             logo.create_rectangle(x - 3.5, yy - 2, x + 3.5, yy + 2, fill=C["accent_ink"], outline="")
         tt = tk.Frame(hdr, bg=C["side"])
         tt.pack(side="left", padx=12)
-        tk.Label(tt, text=tr("SMC-X18 연동", "SMC-X18 Bridge"), bg=C["side"], fg=C["text"], font=(FONT_UI, 17, "bold")).pack(anchor="w")
-        tk.Label(tt, text="SMC-Mixer  →  Behringer X18 / XR18", bg=C["side"], fg=C["sub"],
+        tk.Label(tt, text=tr("이슈타 믹서", "Issuuta Mixer"), bg=C["side"], fg=C["text"], font=(FONT_UI, 17, "bold")).pack(anchor="w")
+        tk.Label(tt, text="SMC-Mixer  →  XR18 · MR18 · X32", bg=C["side"], fg=C["sub"],
                  font=(FONT_UI, 10)).pack(anchor="w")
         hr = tk.Frame(hdr, bg=C["side"])
         hr.pack(side="right", anchor="n")
@@ -3282,7 +3503,7 @@ class App:
         self.spath.pack(side="right")
         chips = tk.Frame(sc, bg=C["card"])
         chips.pack(fill="x", padx=16, pady=(8, 0))
-        self.chip_ctl, self.chip_x18, self.chip_ql = Chip(chips, tr("컨트롤러", "Controller")), Chip(chips, tr("X18 믹서", "X18 mixer")), Chip(chips, tr("큐 재생", "Cue app"))
+        self.chip_ctl, self.chip_x18, self.chip_ql = Chip(chips, tr("컨트롤러", "Controller")), Chip(chips, tr("믹서", "Mixer")), Chip(chips, tr("큐 재생", "Cue app"))
         for k, c in enumerate((self.chip_ctl, self.chip_x18, self.chip_ql)):
             c.grid(row=0, column=k, sticky="ew", padx=(0 if k == 0 else 6, 0))
             chips.columnconfigure(k, weight=1, uniform="chip")
@@ -3300,6 +3521,9 @@ class App:
         self.btn.pack(fill="x", padx=18, pady=(0, 12))
 
         # 연결 설정
+        mk = cfg.get("mixer_kind", "auto")
+        self.mixer_kind = tk.StringVar(value=mk if mk in ("auto", "xair", "x32") else "auto")
+        self._kind = self.mixer_kind.get()
         body = make_card(L, tr("연결", "Connection"))
         body.columnconfigure(1, weight=1)
         tk.Label(body, text=tr("컨트롤러", "Controller"), bg=C["card"], fg=C["sub"], font=(FONT_UI, 11)).grid(row=0, column=0, sticky="w", padx=(0, 12))
@@ -3310,10 +3534,13 @@ class App:
         rb.pack(side="right", padx=(8, 0))          # 먼저 자리 확보 (맥에서 눌려 보이지 않게)
         self.dev = ttk.Combobox(row, state="readonly", style="Dark.TCombobox", font=(FONT_UI, 12), width=10)
         self.dev.pack(side="left", fill="x", expand=True)
-        tk.Label(body, text="X18 IP", bg=C["card"], fg=C["sub"], font=(FONT_UI, 11)).grid(row=1, column=0, sticky="w", pady=(10, 0))
+        tk.Label(body, text=tr("믹서", "Mixer"), bg=C["card"], fg=C["sub"], font=(FONT_UI, 11)).grid(row=1, column=0, sticky="w", pady=(8, 0))
+        Segmented(body, [("auto", tr("자동", "Auto")), ("xair", "XR18·MR18"), ("x32", "X32")], self.mixer_kind,
+                  self.set_mixer_kind, height=32).grid(row=1, column=1, sticky="ew", pady=(8, 0))
+        tk.Label(body, text=tr("믹서 IP", "Mixer IP"), bg=C["card"], fg=C["sub"], font=(FONT_UI, 11)).grid(row=2, column=0, sticky="w", pady=(8, 0))
         wrap, self.ip = make_entry(body)
         self.ip.insert(0, cfg.get("ip", "192.168.1.1"))
-        wrap.grid(row=1, column=1, sticky="ew", pady=(10, 0))
+        wrap.grid(row=2, column=1, sticky="ew", pady=(8, 0))
 
         # QLab · 화면
         self.qlab_on = tk.BooleanVar(value=bool(cfg.get("qlab", False)))
@@ -3351,7 +3578,7 @@ class App:
             row = tk.Frame(body, bg=C["card"])
             row.pack(fill="x", pady=(8, 0))
             tk.Label(row, text=tr("믹서 조작 시", "On mixer moves"), bg=C["card"], fg=C["dim"], font=(FONT_UI, 10)).pack(side="left", padx=(0, 10))
-            Segmented(row, [("app", tr("이 앱", "This app")), ("xair", "X-AIR Edit")], self.front_target,
+            Segmented(row, [("app", tr("이 앱", "This app")), ("xair", tr("믹서 편집 앱", "Mixer editor"))], self.front_target,
                       self.toggle_qlab_front, height=32).pack(side="left", fill="x", expand=True)
 
         # ◀ ▶ 방향키를 받을 프로그램
@@ -3442,6 +3669,10 @@ class App:
             self.chip_x18.set("off", tr("대기", "Idle"))
         elif osc.real_ok:
             self.chip_x18.set("ok", tr("연결됨", "Online"))
+            path = f"{getattr(self, '_how', '')}  →  {osc.name} {self.ip.get().strip()}"
+            if inp is not None and br is not None and path != getattr(self, "_path", None):
+                self._path = path
+                self.spath.configure(text=path)
         elif osc.real_ok is False:
             self.chip_x18.set("wait", tr("가상 모드", "Virtual"))
         else:
@@ -3474,6 +3705,21 @@ class App:
             self.dev.set(str(BT_LABEL))
             self.write(tr("USB로 연결된 SMC-Mixer가 없어 블루투스를 선택했습니다.", "No SMC-Mixer on USB, so Bluetooth is selected."))
 
+    # ---- 믹서 기종
+    def set_mixer_kind(self):
+        """자동(답하는 믹서) · XR18/MR18 · X32/M32. 연동 중에는 바꾸지 않는다"""
+        v = self.mixer_kind.get()
+        if v == self._kind:
+            return
+        if self.inp is not None:
+            self.mixer_kind.set(self._kind)
+            self.write(tr("[안내] 연동 중에는 믹서 기종을 바꿀 수 없습니다. 먼저 연동을 중지하십시오.",
+                          "[Info] The mixer type can't be changed while the link is running. Stop the link first."))
+            return
+        self._kind = v
+        save_settings({"mixer_kind": v})
+        self.fake.set_model(MODELS.get(v, XAIR))
+
     # ---- 화면 언어
     def set_lang(self):
         """한국어 ↔ 영어. 연동 중에는 바꾸지 않는다 (공연 중에 화면이 다시 그려지지 않게)"""
@@ -3483,7 +3729,7 @@ class App:
             return
         if self.inp is not None:
             self.lang.set(LANG)
-            self.write(tr("[안내] 연동 중에는 언어를 바꿀 수 없습니다. 먼저 연동을 중지하세요.",
+            self.write(tr("[안내] 연동 중에는 언어를 바꿀 수 없습니다. 먼저 연동을 중지하십시오.",
                           "[Info] The language can't be changed while the link is running. Stop the link first."))
             return
         save_settings({"lang": v, "geometry": self.root.geometry(), "ip": self.ip.get().strip(),
@@ -3509,7 +3755,7 @@ class App:
 
     def show_update(self, ver, url):
         bar = self.update_bar
-        tk.Label(bar, text=tr(f"새 버전이 있어요 · {ver}", f"New version available · {ver}"), bg=C["card"], fg=C["text"],
+        tk.Label(bar, text=tr(f"새 버전이 있습니다 · {ver}", f"New version available · {ver}"), bg=C["card"], fg=C["text"],
                  font=(FONT_UI, 11, "bold")).pack(side="left", padx=(14, 0), pady=8)
         close = tk.Label(bar, text="✕", bg=C["card"], fg=C["dim"], font=(FONT_UI, 11), cursor="hand2")
         close.pack(side="right", padx=(8, 12))
@@ -3521,7 +3767,7 @@ class App:
     def open_update(self, url):
         """받기: 브라우저로 내려받는다. 연동 중에는 브라우저가 앞을 가리지 않게 열지 않는다"""
         if self.inp is not None:
-            self.write(tr("[안내] 연동을 중지한 뒤 받기를 누르세요 (연동 중에는 브라우저를 열지 않습니다)", "[Info] Stop the link first, then press Get it (the browser stays closed while the link is running)"))
+            self.write(tr("[안내] 연동을 중지한 뒤 받기를 누르십시오 (연동 중에는 브라우저를 열지 않습니다)", "[Info] Stop the link first, then press Get it (the browser stays closed while the link is running)"))
             return
         try:
             import webbrowser
@@ -3562,7 +3808,7 @@ class App:
                 if ql is not None and ql.NAME != "GoPause":
                     win_front_title(ql.FRONT_KEYS)
             elif True:
-                if not (target != "app" and self.front_target.get() == "xair" and win_front_xair()):
+                if not (target != "app" and self.front_target.get() == "xair" and win_front_xair(self.fake.view[0].kind)):
                     try:
                         import ctypes
                         rh = int(self.root.wm_frame(), 16)
@@ -3776,9 +4022,10 @@ class App:
                     v = osc.real.query(key, timeout=0.25)
                     if v is not None:
                         fake.state[key] = v
-                print(tr("가상 X18 화면을 실제 믹서 값으로 맞췄습니다.", "The fader view now shows the real mixer's values."))
+                print(tr("페이더 화면을 실제 믹서 값으로 맞췄습니다.", "The fader view now shows the real mixer's values."))
             elif br:
-                for c in range(1, NUM_CH + 1):
+                m = br.m
+                for c in range(1, m.n + 1):
                     fake.state[f"/ch/{c:02d}/mix/on"] = 0 if br.mute[c - 1] else 1
                     fake.state[f"/-stat/solosw/{c:02d}"] = 1 if br.solo[c - 1] else 0
                     if br.gain[c - 1] is not None:
@@ -3792,9 +4039,9 @@ class App:
                 fake.state["/rtn/aux/mix/pan"] = br.aux_bal
                 fake.state["/rtn/1/mix/pan"] = br.fxr_bal
                 if br.aux_trim is not None:
-                    fake.state["/headamp/17/gain"] = br.aux_trim
-                fake.state["/-stat/solosw/17"] = 1 if br.aux_solo else 0
-                fake.state["/-stat/solosw/18"] = 1 if br.fxr_solo else 0
+                    fake.state[m.aux_gain[0]] = br.aux_trim
+                fake.state[f"/-stat/solosw/{m.aux_solo}"] = 1 if br.aux_solo else 0
+                fake.state[f"/-stat/solosw/{m.fx_solo}"] = 1 if br.fxr_solo else 0
                 if br.aux_fx is not None:
                     fake.state[f"/rtn/aux/mix/{FX_BUS}/level"] = br.aux_fx
         threading.Thread(target=run, daemon=True).start()
@@ -3873,19 +4120,25 @@ class App:
         save_settings(cfg)
 
     def make_osc(self, ip):
-        osc = TeeOsc(OscLink(ip))
+        osc = TeeOsc(ip, self.mixer_kind.get())
         if self.fake:
             osc.set_fake(self.fake.port)
+            self.fake.set_model(osc.model)
         return osc
+
+    def make_bridge(self, osc, out):
+        br = Bridge(osc, out)
+        br.on_model = self.fake.set_model
+        return br
 
     def start(self):
         name = self.dev.get()
         ip = self.ip.get().strip()
         if not name:
-            self.write(tr("컨트롤러를 선택하세요.", "Choose a controller."))
+            self.write(tr("컨트롤러를 선택하십시오.", "Choose a controller."))
             return
         if not ip:
-            self.write(tr("X18 IP를 입력하세요.", "Enter the X18 IP."))
+            self.write(tr("믹서 IP를 입력하십시오.", "Enter the mixer IP."))
             return
         if name == str(BT_LABEL):
             self.start_ble(ip)
@@ -3896,7 +4149,7 @@ class App:
             base = name.lower().split()[0] if name.split() else name.lower()
             out_name = next((o for o in mido.get_output_names() if base in o.lower()), None)
             self.out = mido.open_output(out_name) if out_name else None
-            self.bridge = Bridge(osc, self.out)
+            self.bridge = self.make_bridge(osc, self.out)
             self.inp = mido.open_input(name, callback=self.on_midi)
         except Exception as e:
             self.write(tr(f"시작 실패: {e}", f"Could not start: {e}"))
@@ -3905,7 +4158,7 @@ class App:
         save_settings({"ip": ip, "device": name, "qlab": bool(self.qlab_on.get()),
                        "qlab_front": bool(self.qlab_front.get())})
         self.toggle_qlab()
-        self.write(tr(f"연동 시작: {name} → X18 {ip}", f"Link started: {name} → X18 {ip}"))
+        self.write(tr(f"연동 시작: {name} → 믹서 {ip}", f"Link started: {name} → mixer {ip}"))
         if IS_MAC or IS_WIN:
             try:
                 import bleak  # noqa: F401
@@ -3923,7 +4176,8 @@ class App:
     def set_running(self, ip, how):
         self._front = None
         self.btn.configure(text=tr("■   연동 중지", "■   Stop link"), bg=C["red"], fg="#ffffff")
-        self.set_state("run", f"{how}  →  X18 {ip}")
+        self._how, self._path = how, None
+        self.set_state("run", f"{how}  →  {ip}")
         self.dev.configure(state="disabled")
         self.ip.configure(state="disabled")
 
@@ -3932,7 +4186,7 @@ class App:
             return
         self.btn.configure(text=tr("블루투스 연결 중…", "Connecting over Bluetooth…"), state="disabled")
         self.set_state("busy", tr("SMC-Mixer 찾는 중", "looking for SMC-Mixer"))
-        self.write(tr("블루투스: SMC-Mixer의 BT 버튼이 깜박이는지 확인하세요", "Bluetooth: check that the BT button on the SMC-Mixer is blinking"))
+        self.write(tr("블루투스: SMC-Mixer의 BT 버튼이 깜박이는지 확인하십시오", "Bluetooth: check that the BT button on the SMC-Mixer is blinking"))
         self.root.update()
         try:
             self.inp = BleLink(self.on_midi)
@@ -3955,17 +4209,17 @@ class App:
             self.write(tr(f"블루투스 연결 실패: {link.error}", f"Bluetooth connection failed: {link.error}"))
             if "DENIED" in str(link.error) or "privacy" in str(link.error).lower():
                 self.write(tr("⚠ 맥이 이 앱의 블루투스 사용을 막고 있습니다 → 시스템 설정 > 개인정보 보호 및 보안 > "
-                           "Bluetooth에서 'SMC-X18'을 켠 뒤 앱을 다시 열어 주세요.", "⚠ macOS is blocking Bluetooth for this app → System Settings > Privacy & Security > "
-                           "Bluetooth, turn on 'SMC-X18', then reopen the app."))
+                           "Bluetooth에서 'ISSUUTA-MIXER'을 켠 뒤 앱을 다시 열어 주십시오.", "⚠ macOS is blocking Bluetooth for this app → System Settings > Privacy & Security > "
+                           "Bluetooth, turn on 'ISSUUTA-MIXER', then reopen the app."))
             self.stop()
             return
         self.out = None
         self.osc = self.make_osc(ip)
-        self.bridge = Bridge(self.osc, link)
+        self.bridge = self.make_bridge(self.osc, link)
         save_settings({"ip": ip, "device": str(BT_LABEL), "qlab": bool(self.qlab_on.get()),
                        "qlab_front": bool(self.qlab_front.get())})
         self.toggle_qlab()
-        self.write(tr(f"연동 시작: {link.name} (블루투스) → X18 {ip}", f"Link started: {link.name} (Bluetooth) → X18 {ip}"))
+        self.write(tr(f"연동 시작: {link.name} (블루투스) → 믹서 {ip}", f"Link started: {link.name} (Bluetooth) → mixer {ip}"))
         self.sync_later()
         self.set_running(ip, tr("블루투스", "Bluetooth"))
 
